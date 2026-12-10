@@ -52,7 +52,7 @@ pub use sisa_messaging_core::{
     Envelope, EnvelopeError, Expiry, Extensions, InboxStore, JsonCodec, Message, MessageId,
     MessageType, OutboxRecord, OutboxStore, PartitionInfo, PartitionInterval, PartitionLock,
     PartitionStore, Publisher, Source, StoreError, Timestamp, TraceContext, TransportError,
-    TransportPublisher, TransportSubscriber,
+    TransportPublisher, TransportSubscriber, Written,
 };
 pub use sisa_messaging_runtime::{
     Bus, BusBuilder, DispatchSettings, EndpointBuilder, Handler, HandlerContext, HandlerError,

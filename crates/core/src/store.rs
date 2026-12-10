@@ -3,7 +3,10 @@
 
 use std::error::Error;
 use std::ops::DerefMut;
+use std::pin::Pin;
 use std::time::Duration;
+
+use futures_util::Stream;
 
 use crate::{Envelope, Timestamp};
 
@@ -138,7 +141,19 @@ pub trait OutboxStore: Send + Sync + 'static {
         record: &OutboxRecord,
         error: &str,
     ) -> impl Future<Output = Result<(), StoreError>> + Send;
+
+    /// For a store that can tell when rows are written: a stream with an item each time rows
+    /// may have been committed, and one as soon as it listens, so the dispatcher claims without
+    /// waiting for its poll. It ends when the store stops listening, and the dispatcher asks for
+    /// a new one. `None`, the default, for a store that can't: the dispatcher then polls every
+    /// poll interval.
+    fn written(&self) -> Option<Written> {
+        None
+    }
 }
+
+/// What [`OutboxStore::written`] returns: an item each time rows may have been written.
+pub type Written = Pin<Box<dyn Stream<Item = ()> + Send>>;
 
 /// The inbox table of one database: a receipt per endpoint and message handled, written in the
 /// handler's transaction, so a redelivered message is acknowledged without running its handler

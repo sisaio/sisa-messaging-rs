@@ -25,6 +25,8 @@ migrate = ["sqlx/migrate"]
 [dependencies]
 # The shared contracts that this crate implements.
 sisa-messaging-core = { workspace = true }
+# The stream of notices that wakes the dispatcher (the same copy core uses).
+futures-util = { workspace = true }
 # The PostgreSQL client: the caller's connection type, and the store's own pool.
 sqlx = { workspace = true }
 

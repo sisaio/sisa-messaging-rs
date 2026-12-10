@@ -18,6 +18,8 @@ Main types: `PostgresOutbox`, `PostgresInbox` and `PostgresPartitions`, which im
 [store contracts](core.md#stores): `OutboxStore`, `InboxStore` and `PartitionStore`. With the
 `migrate` feature, `migrator()` returns the migrations as a sqlx `Migrator`.
 `PostgresPartitions::outbox(pool)` names the table a maintenance worker keeps.
+`PostgresOutbox::new(pool).notifying()` wakes the dispatcher at each commit
+([ADR-0011](../adr/0011-the-outbox-can-wake-its-dispatcher.md)).
 
 ## Behaviour
 
@@ -27,6 +29,11 @@ the same millisecond may swap, which the guarantees already allow.
 
 An outbox write is one `INSERT ... VALUES` for up to 1,000 envelopes, so a transaction that
 publishes several events pays one round trip.
+
+A notifying outbox adds `pg_notify` on the channel `sisa_outbox:<schema>`, cut to 63 bytes, to
+the same statement as its `INSERT`; PostgreSQL sends it at the commit, once a transaction. Its
+`written()` stream connects a listener of its own, yields once when it listens, then once per
+notice, and ends at the first error, such as a lost connection.
 
 A claim is one statement. The partial index holds only pending rows, so old partitions cost the
 claim next to nothing. `RETURNING` has no order of its own, so the outer query sorts the claimed

@@ -122,7 +122,11 @@ read back as an envelope is marked `failed` by the claim, so it can't hold up th
 
 `DispatchSettings` sets the poll interval (1 second), the batch size (100), the lease (30
 seconds) and the retry policy (10 attempts, 1 second apart at first, at most a minute apart). A
-round that published a full batch is followed by the next at once.
+round that published a full batch is followed by the next at once. When the store tells of new
+rows (`OutboxStore::written`), a round starts at each notice, the notices already queued folded
+into it, and `notified_poll_interval` (30 seconds) is the wait without one; when that stream ends,
+the dispatcher polls every poll interval and listens again after each wait
+([ADR-0011](../adr/0011-the-outbox-can-wake-its-dispatcher.md)).
 
 ### Partitions and retention
 

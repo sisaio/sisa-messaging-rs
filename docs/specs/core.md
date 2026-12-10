@@ -131,6 +131,10 @@ pub trait OutboxStore: Send + Sync + 'static {
     async fn mark_dispatched(&self, records: &[OutboxRecord]) -> Result<()>;
     async fn mark_retry(&self, record: &OutboxRecord, error: &str, delay: Duration) -> Result<()>;
     async fn mark_failed(&self, record: &OutboxRecord, error: &str) -> Result<()>;
+
+    /// An item each time rows may have been committed, and one once it listens; `None` (the
+    /// default) for a store that can't tell, which the dispatcher polls (ADR-0011).
+    fn written(&self) -> Option<Written> { None }
 }
 
 pub trait InboxStore: Send + Sync + 'static {

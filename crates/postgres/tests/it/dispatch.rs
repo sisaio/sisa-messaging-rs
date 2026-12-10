@@ -619,3 +619,36 @@ async fn a_bus_with_a_zero_batch_size_doesnt_start() {
 
     assert!(matches!(result, Err(StartError::DispatchSettings(_))));
 }
+
+#[tokio::test]
+async fn a_notifying_outbox_wakes_the_dispatcher_at_the_commit() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    let transport = InMemoryTransport::new();
+    // Polls a minute apart, so only the notice can bring the row out in time.
+    let mut slow = settings();
+    slow.poll_interval = Duration::from_secs(60);
+    slow.notified_poll_interval = Duration::from_secs(60);
+    let bus = Bus::builder("/orders", transport.clone())
+        .outbox(PostgresOutbox::new(pool.clone()).notifying())
+        .dispatch(slow)
+        .start()
+        .await
+        .unwrap();
+    // The first round has run and the dispatcher listens.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+
+    for id in 0..2 {
+        let mut tx = pool.begin().await.unwrap();
+        bus.outbox(&mut tx)
+            .publish(&OrderPlaced { id })
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        eventually("the notified row is dispatched", async || {
+            transport.published().len() == usize::try_from(id).unwrap() + 1
+        })
+        .await;
+    }
+    bus.shutdown().await;
+}

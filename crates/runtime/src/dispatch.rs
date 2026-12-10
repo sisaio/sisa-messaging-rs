@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use futures_util::{FutureExt as _, StreamExt as _};
 use sisa_messaging_core::{OutboxRecord, OutboxStore, TransportPublisher};
 use tokio::sync::watch;
 use tokio::time::Instant;
@@ -34,6 +35,11 @@ pub struct DispatchSettings {
     /// second by default. This, the batch size and the lease must not be zero, or the bus
     /// doesn't start.
     pub poll_interval: Duration,
+    /// How long the dispatcher waits instead when its store tells it of new rows
+    /// ([`OutboxStore::written`]): thirty seconds by default. A round then starts as soon as rows
+    /// are committed, and this only bounds how late a row is whose notice was lost, such as
+    /// one committed while the store was reconnecting. It must not be zero.
+    pub notified_poll_interval: Duration,
     /// How many rows one claim takes at most: 100 by default.
     pub batch_size: usize,
     /// How long a claimed row stays with its dispatcher: thirty seconds by default. A row that
@@ -56,6 +62,8 @@ impl DispatchSettings {
             Some("`lease` is 0")
         } else if self.poll_interval.is_zero() {
             Some("`poll_interval` is 0")
+        } else if self.notified_poll_interval.is_zero() {
+            Some("`notified_poll_interval` is 0")
         } else {
             None
         }
@@ -66,6 +74,7 @@ impl Default for DispatchSettings {
     fn default() -> Self {
         Self {
             poll_interval: Duration::from_secs(1),
+            notified_poll_interval: Duration::from_secs(30),
             batch_size: 100,
             lease: Duration::from_secs(30),
             retry: RetryPolicy {
@@ -159,7 +168,8 @@ where
     published.len() == settings.batch_size
 }
 
-/// Runs rounds until the bus stops.
+/// Runs rounds until the bus stops. Between rounds it waits for the store's notice of new rows,
+/// when the store gives them, or else for the poll interval.
 pub(crate) async fn run<Store, Transport>(
     store: Arc<Store>,
     transport: Arc<Transport>,
@@ -169,14 +179,35 @@ pub(crate) async fn run<Store, Transport>(
     Store: OutboxStore,
     Transport: TransportPublisher,
 {
+    let mut written = store.written();
     loop {
         if round(&*store, &*transport, &settings, &stop).await && !stopping(&stop) {
             continue;
         }
-        tokio::select! {
-            biased;
-            _ = stop.changed() => break,
-            () = tokio::time::sleep(settings.poll_interval) => {}
+        if let Some(notices) = written.as_mut() {
+            tokio::select! {
+                biased;
+                _ = stop.changed() => break,
+                notice = notices.next() => {
+                    // One round covers every notice already in: a burst of commits wakes it once.
+                    let mut open = notice.is_some();
+                    while open && let Some(more) = notices.next().now_or_never() {
+                        open = more.is_some();
+                    }
+                    if !open {
+                        // The store stopped listening; it listens again on the next wait.
+                        written = None;
+                    }
+                }
+                () = tokio::time::sleep(settings.notified_poll_interval) => {}
+            }
+        } else {
+            tokio::select! {
+                biased;
+                _ = stop.changed() => break,
+                () = tokio::time::sleep(settings.poll_interval) => {}
+            }
+            written = store.written();
         }
     }
 }

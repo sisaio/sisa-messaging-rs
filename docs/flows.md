@@ -31,7 +31,7 @@ sequenceDiagram
     App->>DB: BEGIN, business writes
     App->>DB: bus.outbox(&mut tx).publish: INSERT INTO outbox_messages
     App->>DB: COMMIT
-    loop every poll interval
+    loop every poll interval, or at each commit's notice with a notifying outbox
         Dispatcher->>DB: claim due rows (FOR UPDATE SKIP LOCKED), move their due time by the lease, sort by id
         Dispatcher->>Broker: publish each envelope, in id order
         Broker-->>Dispatcher: acknowledged

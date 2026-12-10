@@ -4,7 +4,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
-use sisa_messaging_core::{Envelope, OutboxRecord, OutboxStore, StoreError, Timestamp};
+use futures_util::{StreamExt as _, future, stream};
+use sisa_messaging_core::{Envelope, OutboxRecord, OutboxStore, StoreError, Timestamp, Written};
+use sqlx::postgres::PgListener;
 use sqlx::types::{Json, JsonValue, Uuid};
 use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 
@@ -130,6 +132,8 @@ pub struct PostgresOutbox {
     // The dispatcher's own connections, for claiming and marking rows after the commit. Rows
     // are never written on them.
     pool: PgPool,
+    // Whether writes notify and the dispatcher listens.
+    notifying: bool,
 }
 
 impl PostgresOutbox {
@@ -137,8 +141,39 @@ impl PostgresOutbox {
     /// in.
     #[must_use]
     pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+        Self {
+            pool,
+            notifying: false,
+        }
     }
+
+    /// Wakes the dispatcher when rows are committed, instead of leaving them to its poll: each
+    /// write also sends `NOTIFY` on the schema's channel, and the dispatcher `LISTEN`s on a
+    /// connection of its own, which `pool` doesn't count. Turn it on in the services that write
+    /// and in the one that dispatches; a writer without it leaves its rows to the dispatcher's
+    /// `notified_poll_interval`.
+    #[must_use]
+    pub fn notifying(mut self) -> Self {
+        self.notifying = true;
+        self
+    }
+}
+
+/// The channel of the outbox in the connection's schema, cut to PostgreSQL's 63 bytes.
+macro_rules! channel {
+    () => {
+        "left('sisa_outbox:' || current_schema(), 63)"
+    };
+}
+
+/// Listens on the outbox's channel, on a connection of its own.
+async fn listen(pool: &PgPool) -> Result<PgListener, sqlx::Error> {
+    let channel: String = sqlx::query_scalar(concat!("SELECT ", channel!()))
+        .fetch_one(pool)
+        .await?;
+    let mut listener = PgListener::connect_with(pool).await?;
+    listener.listen(&channel).await?;
+    Ok(listener)
 }
 
 // Writes the rows on the caller's connection, so they commit with its transaction, and claims
@@ -155,11 +190,16 @@ impl OutboxStore for PostgresOutbox {
         // One statement for up to a chunk of rows, so a transaction with several events pays
         // one round trip. A chunk stays under PostgreSQL's 65,535 parameters, 9 a row.
         for chunk in envelopes.chunks(INSERT_CHUNK) {
-            let mut insert = QueryBuilder::<Postgres>::new(
+            // `NOTIFY` is sent at the commit, and once a transaction however many rows it wrote.
+            let mut insert = QueryBuilder::<Postgres>::new(if self.notifying {
+                "WITH inserted AS (INSERT INTO outbox_messages
+                     (id, type, source, subject, partition_key, data_content_type, data_schema,
+                      attributes, data) "
+            } else {
                 "INSERT INTO outbox_messages
                      (id, type, source, subject, partition_key, data_content_type, data_schema,
-                      attributes, data) ",
-            );
+                      attributes, data) "
+            });
             insert.push_values(chunk, |mut row, envelope| {
                 row.push_bind(envelope.id.as_uuid())
                     .push_bind(envelope.message_type.as_str())
@@ -171,6 +211,13 @@ impl OutboxStore for PostgresOutbox {
                     .push_bind(Json(attributes(envelope)))
                     .push_bind(&envelope.data[..]);
             });
+            if self.notifying {
+                insert.push(concat!(
+                    " RETURNING 1) SELECT pg_notify(",
+                    channel!(),
+                    ", '') LIMIT 1"
+                ));
+            }
             insert
                 .build()
                 .execute(&mut *connection)
@@ -304,6 +351,31 @@ impl OutboxStore for PostgresOutbox {
         .await
         .map_err(database("marking an outbox row failed"))?;
         Ok(())
+    }
+
+    // An item once it listens, so rows committed before are claimed, then one per notice. It
+    // ends at the first error, such as a lost connection, and the dispatcher listens again on
+    // its next wait.
+    fn written(&self) -> Option<Written> {
+        if !self.notifying {
+            return None;
+        }
+        let pool = self.pool.clone();
+        let notices =
+            stream::once(async move { listen(&pool).await }).flat_map(
+                |listening| match listening {
+                    Ok(listener) => stream::once(future::ready(()))
+                        .chain(
+                            listener
+                                .into_stream()
+                                .take_while(|notice| future::ready(notice.is_ok()))
+                                .map(drop),
+                        )
+                        .boxed(),
+                    Err(_) => stream::empty().boxed(),
+                },
+            );
+        Some(Box::pin(notices))
     }
 }
 
