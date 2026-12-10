@@ -425,6 +425,19 @@ impl Group {
             self.trim_streams().await;
         }
         reading.due = self.look_for_due().await?;
+        // A full batch on a stream leaves more behind: look again at once, not a quarter of the
+        // ack wait later.
+        let full = self.streams.iter().any(|stream| {
+            reading
+                .due
+                .iter()
+                .filter(|due| &due.stream == stream)
+                .count()
+                >= CLAIM_BATCH
+        });
+        if full {
+            reading.next_look = Instant::now();
+        }
         Ok(())
     }
 

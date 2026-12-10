@@ -38,8 +38,9 @@ and the blocking read by that plus its wait.
 
 Redis acknowledges one entry at a time but has no negative acknowledgement with a delay, so
 `RedisDelivery` builds the redelivery from the group's pending entries. `ack` and `reject` run
-`XACK`. Each instance looks every quarter of `RedisSettings::ack_wait` (7.5 seconds by default)
-for entries no consumer has touched for the ack wait (`XPENDING ... IDLE`), and takes
+`XACK`. Each instance looks every quarter of `RedisSettings::ack_wait` (7.5 seconds by default,
+10 ms at least), and again at once after a look that found a full batch of 100 on a stream, for
+entries no consumer has touched for the ack wait (`XPENDING ... IDLE`), and takes
 each over with `XCLAIM`, which only one instance wins and which counts the delivery, so the attempt
 survives a restart. That brings back a delivery left unsettled, such as one of an instance that
 stopped. `retry` leaves the entry pending, and the instance holds it in memory: every half ack
@@ -51,7 +52,11 @@ the ack wait doesn't take back an entry another instance has taken over. An inst
 with held entries leaves them to be taken over after the ack wait, so their delay may come out
 shorter or longer. `XCLAIM ... IDLE` would let the server hold the delay instead, but Dragonfly
 doesn't honor it. A retried message goes behind the ones published after it, and a handler that
-runs longer than the ack wait has its message taken over by another instance.
+runs longer than the ack wait has its message taken over by another instance. A read blocks until
+the next look at most, and wakes for a held retry that was due when it started; the bus asks for a
+delivery only once the one before is settled, so its retries are never behind a read. A consumer
+that reads the transport itself and asks for the next delivery while it still handles one may get
+a retry it set meanwhile up to a quarter of the ack wait late.
 
 ## Guarantees and limits
 
