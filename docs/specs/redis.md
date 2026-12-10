@@ -38,8 +38,8 @@ and the blocking read by that plus its wait.
 
 Redis acknowledges one entry at a time but has no negative acknowledgement with a delay, so
 `RedisDelivery` builds the redelivery from the group's pending entries. `ack` and `reject` run
-`XACK`. Each instance looks every second, or every quarter of `RedisSettings::ack_wait` when that
-is shorter, for entries no consumer has touched for the ack wait (`XPENDING ... IDLE`), and takes
+`XACK`. Each instance looks every quarter of `RedisSettings::ack_wait` (7.5 seconds by default)
+for entries no consumer has touched for the ack wait (`XPENDING ... IDLE`), and takes
 each over with `XCLAIM`, which only one instance wins and which counts the delivery, so the attempt
 survives a restart. That brings back a delivery left unsettled, such as one of an instance that
 stopped. `retry` leaves the entry pending, and the instance holds it in memory: every half ack

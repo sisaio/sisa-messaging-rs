@@ -19,9 +19,6 @@ use tokio::time::Instant;
 use crate::RedisTransport;
 use crate::transport::{CE, DATA, append, append_envelope, broker, trim};
 
-/// The longest a read blocks before the task looks for messages to take over.
-const POLL_WAIT: Duration = Duration::from_secs(1);
-
 /// How many pending entries of a stream one look reads.
 const CLAIM_BATCH: usize = 100;
 
@@ -97,7 +94,7 @@ impl TransportSubscriber for RedisTransport {
             held: Mutex::new(Vec::new()),
         });
         group.create().await?;
-        let connection = self.blocking_connection(POLL_WAIT).await?;
+        let connection = self.blocking_connection(group.look_interval()).await?;
 
         // The endpoint asks for each delivery, and only then is an entry read, so none waits
         // read in a buffer while its ack wait runs.
@@ -202,10 +199,11 @@ impl Group {
         self.transport.settings().ack_wait
     }
 
-    /// How often the task looks for entries to take over, which is also how close to its delay
-    /// a retry comes back.
+    /// How often the task looks for entries to take over: a quarter of the ack wait, so an
+    /// entry left unsettled comes back at most a quarter late. A read blocks until the next look
+    /// at most, and a held retry wakes it at its own time.
     fn look_interval(&self) -> Duration {
-        (self.ack_wait() / 4).clamp(Duration::from_millis(10), POLL_WAIT)
+        (self.ack_wait() / 4).max(Duration::from_millis(10))
     }
 
     /// How often the task acts while the endpoint is busy: every look, and at least every half
