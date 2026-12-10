@@ -52,7 +52,9 @@ A receipt is `INSERT ... ON CONFLICT DO NOTHING`; no row inserted means a duplic
 
 The partition store runs the DDL the runtime's maintenance worker asks for, one instance at a
 time through a session advisory lock on the table:
-[Partitions and retention](runtime.md#partitions-and-retention).
+[Partitions and retention](runtime.md#partitions-and-retention). The lock is held on a connection
+of its own, opened with the pool's settings but outside it, so a pass's queries never wait for a
+connection the lock is holding, however small the pool.
 
 ## Guarantees and limits
 
