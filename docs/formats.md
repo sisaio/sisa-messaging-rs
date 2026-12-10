@@ -61,7 +61,7 @@ fails, and an error copy cuts it there.
 | --- | --- | --- |
 | Subject | `{prefix}.{message type}` | `sisa.orders.order_placed.v1` |
 | Stream | One per prefix, capturing `{prefix}.>` | `SISA`, on `sisa.>` |
-| Durable consumer | The endpoint name, filtered on the subjects of the messages it handles. A new one starts with the messages published after it is created; an existing one keeps its subjects and gains the missing ones | `billing` |
+| Durable consumer | The endpoint name, filtered on the subjects of the messages it handles. A new one starts with the first message the stream holds on its subjects, so a new endpoint also gets what was published before it; an existing one keeps its position and deliver policy, keeps its subjects and gains the missing ones | `billing` |
 | Error subject | `{prefix}._error.{endpoint}` | `sisa._error.billing` |
 
 The prefix keeps deployments that share a server apart, such as `prod` and `staging`. Give each
@@ -90,7 +90,7 @@ The same names and commands on Redis, Valkey and Dragonfly.
 | Thing | Name | Example |
 | --- | --- | --- |
 | Stream | `{prefix}:{message type}`, created by the first publish or subscribe. With `RedisSettings::max_age`, each publish trims it with `MINID ~` to the entries younger than that | `sisa:orders.order_placed.v1` |
-| Consumer group | The endpoint name, on the stream of each message type it handles. A new one starts with the messages published after it is created, and a stream deleted since gets its group back the same way on the endpoint's next look, after any read or refresh in progress; messages published before then don't reach it | `billing` |
+| Consumer group | The endpoint name, on the stream of each message type it handles. A new one starts with the first entry the stream holds, so a new endpoint also gets what was published before it, and a stream deleted since gets its group back the same way on the endpoint's next look, after any read or refresh in progress | `billing` |
 | Consumer | One per instance and subscription, named with a UUID version 7. One with nothing pending that hasn't read for an hour is removed by another instance, in a Lua script that checks again that nothing is pending | `019a9b5e-...` |
 | Error stream | `{prefix}:_error:{endpoint}` | `sisa:_error:billing` |
 

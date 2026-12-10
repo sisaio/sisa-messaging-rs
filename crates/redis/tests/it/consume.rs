@@ -56,14 +56,31 @@ async fn an_endpoint_gets_the_published_envelope() {
 }
 
 #[tokio::test]
-async fn a_new_endpoint_starts_with_the_messages_published_after_it() {
+async fn a_new_endpoint_gets_the_messages_already_in_its_streams() {
     let redis = Redis::start().await;
     let transport = quick(&redis).await;
-    transport.publish(&envelope()).await.unwrap();
+    let earlier = envelope();
+    transport.publish(&earlier).await.unwrap();
 
     let mut deliveries = transport.subscribe(&billing()).await.unwrap();
 
-    assert_quiet(&transport, &mut deliveries).await;
+    let delivery = next(&mut deliveries).await;
+    assert_eq!(delivery.envelope().id, earlier.id);
+    delivery.ack().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_existing_endpoint_resumes_after_what_it_acked() {
+    let redis = Redis::start().await;
+    let transport = quick(&redis).await;
+    let mut first = transport.subscribe(&billing()).await.unwrap();
+    transport.publish(&envelope()).await.unwrap();
+    next(&mut first).await.ack().await.unwrap();
+    drop(first);
+
+    let mut again = transport.subscribe(&billing()).await.unwrap();
+
+    assert_quiet(&transport, &mut again).await;
 }
 
 #[tokio::test]
