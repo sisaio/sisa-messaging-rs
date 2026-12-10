@@ -123,7 +123,11 @@ impl TransportSubscriber for RedisTransport {
         endpoint: &str,
         envelope: &Envelope,
     ) -> Result<(), TransportError> {
-        let command = append_envelope(&self.error_stream(endpoint), envelope);
+        let command = append_envelope(
+            &self.error_stream(endpoint),
+            self.settings().max_age,
+            envelope,
+        );
         self.query::<String>("publishing to the Redis error stream", &command)
             .await
             .map(drop)
@@ -663,6 +667,7 @@ impl Group {
             .unwrap_or_default();
         let command = append(
             &self.transport.error_stream(&self.name),
+            self.transport.settings().max_age,
             fields
                 .iter()
                 .map(|(name, value)| (name.as_slice(), value.as_slice())),
