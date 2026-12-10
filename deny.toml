@@ -22,6 +22,10 @@ ignore = [
   # 0.12, the newest. Drop these once iggy moves off chrono.
   { id = "RUSTSEC-2026-0543", reason = "only through the Iggy client; no upgrade exists" },
   { id = "RUSTSEC-2026-0542", reason = "only through the Iggy client; no upgrade exists" },
+  # curve25519-dalek 4.1.3 picks its AVX-512 backend only on nightly; every build here is on
+  # stable. Only async-nats pulls it in, through nkeys and ed25519-dalek 2. Drop this once they
+  # move to curve25519-dalek 5.1.
+  { id = "RUSTSEC-2026-0620", reason = "AVX-512 backend is nightly-only in 4.x; builds use stable" },
 ]
 
 [licenses]
