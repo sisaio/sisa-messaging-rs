@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use sisa_messaging_core::{Envelope, OutboxRecord, OutboxStore, StoreError, Timestamp};
 use sqlx::types::{Json, JsonValue, Uuid};
-use sqlx::{PgConnection, PgPool};
+use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
 
 // The attributes that have a column of their own, so `attributes` doesn't repeat them.
 // `specversion` is always `1.0`.
@@ -29,6 +29,9 @@ fn attributes(envelope: &Envelope) -> BTreeMap<String, String> {
     }
     attributes
 }
+
+/// The most rows one outbox `INSERT` writes.
+const INSERT_CHUNK: usize = 1_000;
 
 // The columns of a claimed row, as `claim` selects them.
 type ClaimedRow = (
@@ -149,25 +152,30 @@ impl OutboxStore for PostgresOutbox {
         connection: &mut PgConnection,
         envelopes: &[Envelope],
     ) -> Result<(), StoreError> {
-        for envelope in envelopes {
-            sqlx::query(
+        // One statement for up to a chunk of rows, so a transaction with several events pays
+        // one round trip. A chunk stays under PostgreSQL's 65,535 parameters, 9 a row.
+        for chunk in envelopes.chunks(INSERT_CHUNK) {
+            let mut insert = QueryBuilder::<Postgres>::new(
                 "INSERT INTO outbox_messages
                      (id, type, source, subject, partition_key, data_content_type, data_schema,
-                      attributes, data)
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
-            )
-            .bind(envelope.id.as_uuid())
-            .bind(envelope.message_type.as_str())
-            .bind(envelope.source.as_str())
-            .bind(envelope.subject.as_deref())
-            .bind(envelope.partition_key.as_deref())
-            .bind(envelope.content_type.as_str())
-            .bind(envelope.data_schema.as_deref())
-            .bind(Json(attributes(envelope)))
-            .bind(&envelope.data[..])
-            .execute(&mut *connection)
-            .await
-            .map_err(database("inserting an outbox row"))?;
+                      attributes, data) ",
+            );
+            insert.push_values(chunk, |mut row, envelope| {
+                row.push_bind(envelope.id.as_uuid())
+                    .push_bind(envelope.message_type.as_str())
+                    .push_bind(envelope.source.as_str())
+                    .push_bind(envelope.subject.as_deref())
+                    .push_bind(envelope.partition_key.as_deref())
+                    .push_bind(envelope.content_type.as_str())
+                    .push_bind(envelope.data_schema.as_deref())
+                    .push_bind(Json(attributes(envelope)))
+                    .push_bind(&envelope.data[..]);
+            });
+            insert
+                .build()
+                .execute(&mut *connection)
+                .await
+                .map_err(database("inserting outbox rows"))?;
         }
         Ok(())
     }
