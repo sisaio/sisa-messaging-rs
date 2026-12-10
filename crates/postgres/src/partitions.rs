@@ -5,7 +5,7 @@ use std::fmt;
 use sisa_messaging_core::{
     Date, Expiry, PartitionInfo, PartitionInterval, PartitionLock, PartitionStore, StoreError,
 };
-use sqlx::{AssertSqlSafe, PgPool};
+use sqlx::{AssertSqlSafe, Connection, PgConnection, PgPool};
 
 // Every range partition of the table, oldest first, with its bounds as UTC days. The bounds come
 // back in the session's time zone with their offset, so the cast reads them as the same instant.
@@ -166,23 +166,22 @@ impl fmt::Debug for PostgresPartitions {
 // Runs the DDL for the bus's maintenance worker.
 impl PartitionStore for PostgresPartitions {
     async fn try_lock(&self) -> Result<Option<PartitionLock>, StoreError> {
-        let mut connection = self
-            .pool
-            .acquire()
+        // The lock is held on a connection of its own, outside the pool: the pass then runs its
+        // queries on the pool, and holding one of its connections meanwhile could leave a small
+        // pool none for them, or for anyone else, until its acquire timeout.
+        let mut connection = PgConnection::connect_with(&self.pool.connect_options())
             .await
             .map_err(database("taking the partition lock"))?;
         let locked: bool =
             sqlx::query_scalar("SELECT pg_try_advisory_lock($1::regclass::oid::bigint)")
                 .bind(self.table.name())
-                .fetch_one(&mut *connection)
+                .fetch_one(&mut connection)
                 .await
                 .map_err(database("taking the partition lock"))?;
         if !locked {
             return Ok(None);
         }
-        // The lock belongs to the session, so the connection closes when the lock drops instead of
-        // going back to the pool still holding it.
-        connection.close_on_drop();
+        // The lock belongs to the session, so dropping the connection unlocks.
         Ok(Some(PartitionLock::new(connection)))
     }
 

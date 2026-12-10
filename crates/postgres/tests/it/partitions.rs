@@ -4,7 +4,10 @@ use sisa_messaging_core::{Date, Expiry, PartitionInterval, PartitionStore, Times
 use sisa_messaging_postgres::PostgresPartitions;
 use sisa_messaging_runtime::{Bus, InMemoryTransport, PartitionSettings};
 use sisa_messaging_testing::{Postgres, eventually};
+use std::time::Duration;
+
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 
 use crate::migrate::migrated;
 
@@ -139,6 +142,27 @@ async fn one_instance_holds_the_lock_at_a_time() {
         second.try_lock().await.unwrap().is_some()
     })
     .await;
+}
+
+#[tokio::test]
+async fn the_lock_takes_no_connection_from_the_pool() {
+    let postgres = Postgres::start().await;
+    let migrated = migrated(&postgres).await;
+    let pool = PgPoolOptions::new()
+        .max_connections(1)
+        .acquire_timeout(Duration::from_secs(1))
+        .connect_with((*migrated.connect_options()).clone())
+        .await
+        .unwrap();
+    let store = PostgresPartitions::outbox(pool.clone());
+
+    let lock = store.try_lock().await.unwrap();
+    assert!(lock.is_some());
+    store
+        .ensure_partitions(PartitionInterval::Day, today(), 2)
+        .await
+        .unwrap();
+    assert!(exists(&pool, &partition("outbox_messages", today())).await);
 }
 
 #[tokio::test]
