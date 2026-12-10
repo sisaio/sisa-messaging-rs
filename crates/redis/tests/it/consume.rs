@@ -696,3 +696,35 @@ async fn an_endpoint_without_message_types_is_refused() {
 
     assert!(refused.is_err());
 }
+
+#[tokio::test]
+async fn streams_that_get_no_more_messages_are_trimmed_by_the_max_age() {
+    let redis = Redis::start().await;
+    let mut settings = settings(&redis);
+    // Looks every 10 ms, so the clean-up comes every 600 ms.
+    settings.ack_wait = Duration::from_millis(40);
+    settings.max_age = Some(Duration::from_millis(200));
+    let transport = RedisTransport::connect(settings).await.unwrap();
+    let mut deliveries = transport.subscribe(&billing()).await.unwrap();
+    transport.publish(&envelope()).await.unwrap();
+    next(&mut deliveries).await.ack().await.unwrap();
+    transport
+        .publish_error("billing", &envelope())
+        .await
+        .unwrap();
+    assert_eq!(stored(&redis, "sisa:_error:billing").await.len(), 1);
+
+    // Nothing is published again: only the endpoint's clean-up can trim them.
+    eventually("both streams are trimmed", async || {
+        assert!(
+            next_within(&mut deliveries, Duration::from_millis(50))
+                .await
+                .is_none()
+        );
+        stored(&redis, "sisa:_error:billing").await.is_empty()
+            && stored(&redis, "sisa:orders.order_placed.v1")
+                .await
+                .is_empty()
+    })
+    .await;
+}

@@ -59,7 +59,9 @@ The library's guarantees are in [Architecture](../architecture.md#guarantees-and
 Redis: an `XTRIM`, or an `XADD` with `MAXLEN` or `MINID`, removes unacked messages too. The
 streams `RedisTransport` creates have no limit unless `RedisSettings::max_age` sets one: each
 publish then drops the entries of its stream older than that, whole nodes of about a hundred
-entries at a time, so a stream keeps a little more than the age. Keep it longer than the longest
+entries at a time, so a stream keeps a little more than the age. A stream no publish comes to
+again, such as an error stream, is trimmed exactly by each subscribed endpoint's clean-up, every
+60 looks for entries to take over. Keep it longer than the longest
 consumer outage. A retried message goes behind the ones published
 after it, and a handler that runs longer than the ack wait has its message taken over by another
 instance. Garnet isn't supported: it has no consumer groups yet

@@ -40,7 +40,9 @@ pub struct RedisSettings {
     pub connect_timeout: Duration,
     /// How long a stream keeps an entry, handled or not: no limit by default, so a stream grows
     /// until someone trims it. With an age, each publish also drops the entries of its stream
-    /// older than that, about a hundred at a time as the server stores them. An endpoint that
+    /// older than that, about a hundred at a time as the server stores them, and each
+    /// subscribed endpoint's clean-up trims its streams and its error stream exactly, so a
+    /// stream no publish comes to again is bounded too. An endpoint that
     /// stops for longer misses the messages dropped meanwhile, so keep it longer than the longest
     /// outage of a consumer.
     pub max_age: Option<Duration>,
