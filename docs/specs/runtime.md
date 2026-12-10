@@ -109,7 +109,9 @@ marks rows. Each round it claims a batch of due rows, publishes them in id order
 so creation order), waiting for the broker each time, and marks them
 `dispatched` with the time. A row that fails is put back with a later due time and its error, and
 its `attempts` counts one more failure; past the last attempt it is marked `failed` and left for a
-person to look at; setting it back to `pending` sends it again. Claiming moves the due
+person to look at; setting it back to `pending` sends it again. A failed publish ends the round:
+the rows after it in the batch keep their lease and come back once it runs out, behind the failed
+one, so a broker outage costs one attempt a round and doesn't put later rows ahead. Claiming moves the due
 time forward by a lease, so the rows of a dispatcher that dies come back once the lease runs out,
 and several instances claim different rows. A dispatcher publishes no row of a batch whose lease
 ran out, and gives up waiting on a publish when the lease runs out, since another instance may hold

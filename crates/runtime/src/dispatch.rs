@@ -16,7 +16,8 @@ use crate::RetryPolicy;
 /// [`lease`](DispatchSettings::lease), publishes them in id order, waiting for the broker each
 /// time, and marks them dispatched. A full batch is followed by the next one at once. A failed
 /// publish puts its row back as [`retry`](DispatchSettings::retry) says, and after the last
-/// attempt marks it failed.
+/// attempt marks it failed; it also ends the round, and the rows after it come back once their
+/// lease runs out.
 ///
 /// ```
 /// use std::time::Duration;
@@ -137,7 +138,12 @@ where
         }
         match tokio::time::timeout_at(deadline, transport.publish(&record.envelope)).await {
             Ok(Ok(())) => published.push(record.clone()),
-            Ok(Err(error)) => put_back(store, settings, record, &error.to_string()).await,
+            // The rest wait for their lease, so they go out after this one, in order, and an
+            // outage costs one attempt a round rather than one for every row of the batch.
+            Ok(Err(error)) => {
+                put_back(store, settings, record, &error.to_string()).await;
+                break;
+            }
             Err(_elapsed) => {
                 tracing::warn!(id = %record.envelope.id, "the lease ran out while publishing an outbox row; it is claimed again");
                 break;

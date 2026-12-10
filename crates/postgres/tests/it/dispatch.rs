@@ -255,6 +255,8 @@ async fn a_broker_outage_leaves_rows_pending_until_the_broker_is_back() {
     transport.fail_publishes(true);
     let mut patient = settings();
     patient.retry.attempts = u32::MAX;
+    // A failed publish leaves the rest of its batch for the lease, so keep it short.
+    patient.lease = Duration::from_secs(1);
     let _bus = dispatching_bus(&transport, &pool, patient).await;
 
     eventually("a publish failed", async || statuses(&pool).await[0].2 >= 2).await;
@@ -268,6 +270,35 @@ async fn a_broker_outage_leaves_rows_pending_until_the_broker_is_back() {
     let mut published = published_ids(&transport);
     published.sort();
     assert_eq!(published, ids);
+}
+
+#[tokio::test]
+async fn a_failed_publish_ends_the_round_so_the_rows_after_it_neither_count_nor_overtake() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    let ids = commit_rows(&pool, 3).await;
+    let transport = InMemoryTransport::new();
+    transport.fail_publishes(true);
+    let mut slow_retry = settings();
+    slow_retry.lease = Duration::from_secs(2);
+    slow_retry.retry.first_delay = Duration::from_millis(500);
+    slow_retry.retry.max_delay = Duration::from_millis(500);
+    slow_retry.retry.attempts = u32::MAX;
+    let _bus = dispatching_bus(&transport, &pool, slow_retry).await;
+
+    eventually("the first row failed", async || {
+        statuses(&pool).await[0].2 == 1
+    })
+    .await;
+    let attempts: Vec<i32> = statuses(&pool).await.iter().map(|row| row.2).collect();
+    assert_eq!(attempts, [1, 0, 0], "only the row tried counts an attempt");
+    transport.fail_publishes(false);
+
+    eventually("the rows are dispatched", async || {
+        all_have_status(&pool, "dispatched").await
+    })
+    .await;
+    assert_eq!(published_ids(&transport), ids, "published in id order");
 }
 
 #[tokio::test]
