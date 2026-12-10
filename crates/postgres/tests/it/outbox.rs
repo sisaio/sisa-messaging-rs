@@ -212,6 +212,35 @@ async fn a_row_holds_every_attribute_of_the_envelope() {
 }
 
 #[tokio::test]
+async fn several_envelopes_go_in_one_insert_each_as_it_was() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    let envelope = |id: u8| {
+        Envelope::new(
+            MessageType::new(OrderPlaced::TYPE).unwrap(),
+            Source::new("/orders").unwrap(),
+            ContentType::new("application/json").unwrap(),
+            Bytes::from(format!(r#"{{"id":{id}}}"#)),
+        )
+    };
+    // Ids are made in order, and the rows read back oldest first.
+    let first = envelope(1);
+    let mut with_all = envelope(2);
+    with_all.subject = Some("2".to_owned());
+    with_all.partition_key = Some("customer-7".to_owned());
+    with_all.extensions.insert("tenant", "acme").unwrap();
+    let envelopes = [first, with_all, envelope(3)];
+
+    let outbox = PostgresOutbox::new(pool.clone());
+    let mut connection = pool.acquire().await.unwrap();
+    outbox.insert(&mut connection, &[]).await.unwrap();
+    outbox.insert(&mut connection, &envelopes).await.unwrap();
+
+    let stored: Vec<Envelope> = rows(&pool).await.into_iter().map(|(row, _)| row).collect();
+    assert_eq!(stored, envelopes);
+}
+
+#[tokio::test]
 async fn a_missing_table_fails_the_publish() {
     let postgres = Postgres::start().await;
     let pool = messaging_pool(&postgres).await;

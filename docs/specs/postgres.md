@@ -25,6 +25,9 @@ The outbox orders by `id` instead of a sequence column: a UUID version 7 starts 
 millisecond, and one process makes them in order inside a millisecond. Rows from two instances in
 the same millisecond may swap, which the guarantees already allow.
 
+An outbox write is one `INSERT ... VALUES` for up to 1,000 envelopes, so a transaction that
+publishes several events pays one round trip.
+
 A claim is one statement. The partial index holds only pending rows, so old partitions cost the
 claim next to nothing. `RETURNING` has no order of its own, so the outer query sorts the claimed
 rows:
