@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 use tokio::time::Instant;
 
 use crate::RedisTransport;
-use crate::transport::{CE, DATA, append, append_envelope, broker};
+use crate::transport::{CE, DATA, append, append_envelope, broker, trim};
 
 /// The longest a read blocks before the task looks for messages to take over.
 const POLL_WAIT: Duration = Duration::from_secs(1);
@@ -30,7 +30,8 @@ const CLAIM_BATCH: usize = 100;
 /// one behind.
 const IDLE_CONSUMER: Duration = Duration::from_secs(60 * 60);
 
-/// How many looks for entries to take over come between two looks for idle consumers.
+/// How many looks for entries to take over come between two clean-ups: idle consumers, and
+/// streams no publish has trimmed.
 const LOOKS_PER_CLEAN_UP: u32 = 60;
 
 /// Claims an entry again, with no minimum idle time, only while this consumer still owns it, so
@@ -423,6 +424,7 @@ impl Group {
         reading.looks = reading.looks.wrapping_add(1);
         if reading.looks.is_multiple_of(LOOKS_PER_CLEAN_UP) {
             self.remove_idle_consumers().await;
+            self.trim_streams().await;
         }
         reading.due = self.look_for_due().await?;
         Ok(())
@@ -493,6 +495,26 @@ impl Group {
         self.transport
             .query::<()>("acknowledging a Redis entry", &command)
             .await
+    }
+
+    /// With a `max_age`, drops the entries older than that from the endpoint's streams and its
+    /// error stream. A publish trims its stream too, but a stream that gets no more messages, as
+    /// an error stream mostly doesn't, would keep them for ever. A failure only leaves them for
+    /// the next time.
+    async fn trim_streams(&self) {
+        let Some(max_age) = self.transport.settings().max_age else {
+            return;
+        };
+        let error_stream = self.transport.error_stream(&self.name);
+        for stream in self.streams.iter().chain(std::iter::once(&error_stream)) {
+            if let Err(error) = self
+                .transport
+                .query::<u64>("trimming a Redis stream", &trim(stream, max_age))
+                .await
+            {
+                tracing::warn!(endpoint = self.name, %error, "could not trim a Redis stream");
+            }
+        }
     }
 
     /// Removes the consumers of other instances that have nothing pending and haven't read for

@@ -141,6 +141,22 @@ fn config(settings: &RedisSettings, block: Duration) -> ConnectionManagerConfig 
         .set_response_timeout(Some(settings.connect_timeout + block))
 }
 
+/// The oldest entry id a stream keeps under `max_age`: an entry's id starts with the server's
+/// time in milliseconds when it was added. A clock before 1970 is broken; nothing is trimmed then.
+pub(crate) fn oldest_kept(max_age: Duration) -> String {
+    let now = u128::try_from(Timestamp::now().unix_nanos() / 1_000_000).unwrap_or_default();
+    now.saturating_sub(max_age.as_millis()).to_string()
+}
+
+/// An `XTRIM` of the entries older than `max_age`, for a stream no `XADD` may come to again.
+/// Exact, unlike a publish's `MINID ~`, which removes whole nodes only and so never trims a
+/// stream of a few entries; it runs once per clean-up, so its cost doesn't matter.
+pub(crate) fn trim(stream: &str, max_age: Duration) -> Cmd {
+    let mut command = redis::cmd("XTRIM");
+    command.arg(stream).arg("MINID").arg(oldest_kept(max_age));
+    command
+}
+
 /// An `XADD` of the fields and the data, which creates the stream when it is missing. With a
 /// `max_age` it also drops the stream's entries older than that: `MINID ~` removes whole nodes
 /// of the stream only, so the publish pays next to nothing for it.
@@ -153,11 +169,7 @@ pub(crate) fn append<'fields>(
     let mut command = redis::cmd("XADD");
     command.arg(stream);
     if let Some(max_age) = max_age {
-        // An entry's id starts with the server's time in milliseconds when it was added. A clock
-        // before 1970 is broken; nothing is trimmed then.
-        let now = u128::try_from(Timestamp::now().unix_nanos() / 1_000_000).unwrap_or_default();
-        let oldest = now.saturating_sub(max_age.as_millis());
-        command.arg("MINID").arg("~").arg(oldest.to_string());
+        command.arg("MINID").arg("~").arg(oldest_kept(max_age));
     }
     command.arg("*");
     for (name, value) in fields {
