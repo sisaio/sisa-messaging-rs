@@ -17,7 +17,7 @@ Main types: `RedisTransport`, `RedisSettings` and `RedisDelivery`. The transport
 
 | Step | What the transport does |
 | --- | --- |
-| Publish | `XADD` to `{prefix}:{message type}` |
+| Publish | `XADD` to `{prefix}:{message type}`, with `MINID ~` when `RedisSettings::max_age` is set |
 | Endpoint | A consumer group, with a consumer per instance |
 | Fan-out | One group per endpoint |
 | Ack | `XACK` |
@@ -56,8 +56,11 @@ runs longer than the ack wait has its message taken over by another instance.
 ## Guarantees and limits
 
 The library's guarantees are in [Architecture](../architecture.md#guarantees-and-limits). On
-Redis: an `XTRIM`, or an `XADD` with `MAXLEN` or `MINID`, removes unacked messages too; the
-streams `RedisTransport` creates have no limits. A retried message goes behind the ones published
+Redis: an `XTRIM`, or an `XADD` with `MAXLEN` or `MINID`, removes unacked messages too. The
+streams `RedisTransport` creates have no limit unless `RedisSettings::max_age` sets one: each
+publish then drops the entries of its stream older than that, whole nodes of about a hundred
+entries at a time, so a stream keeps a little more than the age. Keep it longer than the longest
+consumer outage. A retried message goes behind the ones published
 after it, and a handler that runs longer than the ack wait has its message taken over by another
 instance. Garnet isn't supported: it has no consumer groups yet
 ([ADR-0006](../adr/0006-how-each-transport-maps.md)). Redis Cluster and TLS are on the

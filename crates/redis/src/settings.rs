@@ -38,6 +38,12 @@ pub struct RedisSettings {
     pub ack_wait: Duration,
     /// How long connecting, and each command, may take before it fails, 10 seconds by default.
     pub connect_timeout: Duration,
+    /// How long a stream keeps an entry, handled or not: no limit by default, so a stream grows
+    /// until someone trims it. With an age, each publish also drops the entries of its stream
+    /// older than that, about a hundred at a time as the server stores them. An endpoint that
+    /// stops for longer misses the messages dropped meanwhile, so keep it longer than the longest
+    /// outage of a consumer.
+    pub max_age: Option<Duration>,
 }
 
 // The defaults each field names.
@@ -48,6 +54,7 @@ impl Default for RedisSettings {
             prefix: "sisa".into(),
             ack_wait: Duration::from_secs(30),
             connect_timeout: Duration::from_secs(10),
+            max_age: None,
         }
     }
 }
@@ -61,6 +68,7 @@ impl fmt::Debug for RedisSettings {
             .field("prefix", &self.prefix)
             .field("ack_wait", &self.ack_wait)
             .field("connect_timeout", &self.connect_timeout)
+            .field("max_age", &self.max_age)
             .finish()
     }
 }

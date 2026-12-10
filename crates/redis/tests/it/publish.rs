@@ -63,6 +63,44 @@ async fn a_second_publish_of_one_id_is_stored_too() {
 }
 
 #[tokio::test]
+async fn a_publish_drops_the_entries_older_than_the_max_age() {
+    let redis = Redis::start().await;
+    let mut settings = settings(&redis);
+    settings.max_age = Some(Duration::from_millis(200));
+    let transport = RedisTransport::connect(settings).await.unwrap();
+
+    // A trim removes whole nodes of a stream, about a hundred entries each, so one node isn't
+    // enough to see it.
+    for _ in 0..300 {
+        transport.publish(&envelope()).await.unwrap();
+    }
+    // The first entries have to grow older than the max age: nothing else can be waited for.
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    for _ in 0..300 {
+        transport.publish(&envelope()).await.unwrap();
+    }
+
+    let kept = stored(&redis, "sisa:orders.order_placed.v1").await.len();
+    assert!(kept >= 300, "an entry younger than the max age was dropped");
+    assert!(kept < 600, "no entry older than the max age was dropped");
+}
+
+#[tokio::test]
+async fn without_a_max_age_a_stream_keeps_every_entry() {
+    let redis = Redis::start().await;
+    let transport = RedisTransport::connect(settings(&redis)).await.unwrap();
+
+    for _ in 0..300 {
+        transport.publish(&envelope()).await.unwrap();
+    }
+
+    assert_eq!(
+        stored(&redis, "sisa:orders.order_placed.v1").await.len(),
+        300
+    );
+}
+
+#[tokio::test]
 async fn connect_to_a_server_that_is_down_errors_within_the_timeout() {
     let mut settings = RedisSettings::default();
     // Nothing listens on port 1.
