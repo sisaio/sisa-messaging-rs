@@ -22,7 +22,9 @@ impl TransportSubscriber for NatsTransport {
     /// the subjects of its message types, and pulls its messages. When the consumer exists, its
     /// filter gains the subjects it lacks and keeps the ones it has.
     ///
-    /// A new consumer starts with the messages published after it is created. A message whose
+    /// A new consumer starts with the first message the stream holds on its subjects, so a new
+    /// endpoint also gets what was published before it subscribed; an existing one keeps its
+    /// position. A message whose
     /// headers don't make an envelope goes to the error subject as it came, with the error in
     /// `ce-errorendpoint`, `ce-errortype` and `ce-errormessage`, and is then terminated.
     async fn subscribe(
@@ -48,9 +50,12 @@ impl TransportSubscriber for NatsTransport {
             .collect();
         // Instances of one endpoint may handle different types for a while, as in a rolling
         // deploy, so the filter only widens: a subject dropped from it would be skipped by every
-        // instance.
+        // instance. JetStream can't change a consumer's deliver policy, so one created before
+        // the policy was `All` keeps its own.
+        let mut deliver_policy = consumer::DeliverPolicy::All;
         match stream.consumer_info(endpoint.name.as_str()).await {
             Ok(info) => {
+                deliver_policy = info.config.deliver_policy;
                 let existing =
                     info.config.filter_subjects.into_iter().chain(
                         Some(info.config.filter_subject).filter(|subject| !subject.is_empty()),
@@ -67,7 +72,7 @@ impl TransportSubscriber for NatsTransport {
         let config = consumer::pull::Config {
             durable_name: Some(endpoint.name.clone()),
             filter_subjects,
-            deliver_policy: consumer::DeliverPolicy::New,
+            deliver_policy,
             ack_policy: consumer::AckPolicy::Explicit,
             ack_wait: self.settings().ack_wait,
             ..Default::default()

@@ -67,9 +67,10 @@ impl TransportSubscriber for RedisTransport {
     /// its message types, creating the streams when they are missing, and reads them as a
     /// consumer of its own.
     ///
-    /// A new group starts with the messages published after it is created. A delivery left
-    /// unsettled for longer than [`ack_wait`](crate::RedisSettings::ack_wait), such as one of an
-    /// instance that stopped, is taken over by any instance of the endpoint. A message whose
+    /// A new group starts with the first entry its stream holds, so a new endpoint also gets
+    /// what was published before it subscribed; an existing group keeps its position. A delivery
+    /// left unsettled for longer than [`ack_wait`](crate::RedisSettings::ack_wait), such as one
+    /// of an instance that stopped, is taken over by any instance of the endpoint. A message whose
     /// fields don't make an envelope goes to the error stream as it came, with the error in
     /// `ce_errorendpoint`, `ce_errortype` and `ce_errormessage`, and is then acknowledged.
     async fn subscribe(
@@ -212,8 +213,9 @@ impl Group {
         self.look_interval().min(self.ack_wait() / 2)
     }
 
-    /// Creates the group on each stream, and the streams that are missing. An existing group
-    /// keeps its position.
+    /// Creates the group on each stream, and the streams that are missing. A new group starts
+    /// with the first entry its stream holds, so a new endpoint also gets what was published
+    /// before it subscribed; an existing group keeps its position.
     async fn create(&self) -> Result<(), TransportError> {
         for stream in &self.streams {
             let mut command = redis::cmd("XGROUP");
@@ -221,7 +223,7 @@ impl Group {
                 .arg("CREATE")
                 .arg(stream)
                 .arg(&self.name)
-                .arg("$")
+                .arg("0")
                 .arg("MKSTREAM");
             match self
                 .transport

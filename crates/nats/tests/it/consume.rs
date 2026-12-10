@@ -50,6 +50,46 @@ async fn an_endpoint_gets_the_published_envelope() {
 }
 
 #[tokio::test]
+async fn a_new_endpoint_gets_the_messages_already_in_its_subjects() {
+    let nats = Nats::start().await;
+    let transport = NatsTransport::connect(settings(&nats)).await.unwrap();
+    let earlier = envelope();
+    transport.publish(&earlier).await.unwrap();
+
+    let mut deliveries = transport.subscribe(&billing()).await.unwrap();
+
+    let delivery = next(&mut deliveries).await;
+    assert_eq!(delivery.envelope().id, earlier.id);
+    delivery.ack().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_consumer_made_with_another_deliver_policy_keeps_it() {
+    let nats = Nats::start().await;
+    let transport = NatsTransport::connect(settings(&nats)).await.unwrap();
+    let jetstream = async_nats::jetstream::new(async_nats::connect(nats.url()).await.unwrap());
+    let stream = jetstream.get_stream("SISA").await.unwrap();
+    stream
+        .create_consumer(async_nats::jetstream::consumer::pull::Config {
+            durable_name: Some("billing".into()),
+            filter_subject: "sisa.orders.order_placed.v1".into(),
+            deliver_policy: async_nats::jetstream::consumer::DeliverPolicy::New,
+            ack_policy: async_nats::jetstream::consumer::AckPolicy::Explicit,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let mut deliveries = transport.subscribe(&billing()).await.unwrap();
+    let envelope = envelope();
+    transport.publish(&envelope).await.unwrap();
+
+    let delivery = next(&mut deliveries).await;
+    assert_eq!(delivery.envelope().id, envelope.id);
+    delivery.ack().await.unwrap();
+}
+
+#[tokio::test]
 async fn two_instances_of_one_endpoint_share_its_messages() {
     let nats = Nats::start().await;
     let first = NatsTransport::connect(settings(&nats)).await.unwrap();
