@@ -170,6 +170,12 @@ installed OpenTelemetry, as `sisa_telemetry::init` does:
   `handle` span with the same link.
 - The consumer's own sampler decides whether a `handle` span is exported; the publisher's
   sampling decision isn't followed.
+- The `handle` span is exported as `{message type} process` (`orders.order_placed.v1 process`),
+  a consumer span as the OpenTelemetry messaging conventions name it, with
+  `messaging.operation.type` `process` and `messaging.destination.name` the message type, and is
+  marked as an error when the handling fails.
+- Each delivery records `messaging.process.duration` (seconds, from receiving it to settling it)
+  with `messaging.destination.name` and `sisa.messaging.outcome`: `ack`, `retry` or `reject`.
 - Baggage isn't carried: the envelope has no attribute for it.
 - An envelope the application builds itself and hands to a transport keeps the trace context it
   was given.

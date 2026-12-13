@@ -31,12 +31,12 @@ async fn a_handling_starts_a_new_trace_linked_to_the_publish() {
         .await
         .unwrap();
     eventually("the handling's span", async || {
-        captured.span("handle").is_some()
+        captured.span("orders.order_placed.v1 process").is_some()
     })
     .await;
 
     let placed = captured.span("place_order").unwrap().span_context;
-    let handled = captured.span("handle").unwrap();
+    let handled = captured.span("orders.order_placed.v1 process").unwrap();
     assert_ne!(handled.span_context.trace_id(), placed.trace_id());
     assert_eq!(handled.links.len(), 1);
     assert_eq!(handled.links[0].span_context.trace_id(), placed.trace_id());
@@ -54,4 +54,10 @@ async fn a_handling_starts_a_new_trace_linked_to_the_publish() {
         invoice.trace.unwrap().traceparent,
         traceparent(&handled.span_context)
     );
+
+    // The handling took a duration, by message type and how it was settled.
+    eventually("the handling's duration", async || {
+        captured.metric("messaging.process.duration").is_some()
+    })
+    .await;
 }
