@@ -13,10 +13,6 @@ all-features = true
 version = 2
 yanked = "deny"
 ignore = [
-  # astral-tokio-tar is unmaintained (2026-11-03) and has no safe upgrade. Only testcontainers
-  # 0.28, the newest, uses it, for the test containers of the unpublished sisa-messaging-testing.
-  # Drop this once testcontainers moves off it.
-  { id = "RUSTSEC-2026-0440", reason = "test-only, through testcontainers; no upgrade exists" },
   # chrono is unmaintained (2026-11, chronotope/chrono#1768), and humantime is too because it wraps
   # chrono. Neither has a safe upgrade. Only the Iggy client pulls them in, through iggy_common
   # 0.12, the newest. Drop these once iggy moves off chrono.
@@ -33,6 +29,9 @@ version = 2
 confidence-threshold = 0.9
 allow = [
   "Apache-2.0",
+  # winx, through cap-std in testcontainers' Windows build only: Apache 2.0 with the LLVM
+  # exception, which only relaxes it.
+  "Apache-2.0 WITH LLVM-exception",
   "BSD-3-Clause",
   # xxhash-rust, which the redis client uses for the XXH3 digests of values; the Boost license is
   # permissive.
