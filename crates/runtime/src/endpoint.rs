@@ -7,18 +7,31 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use futures_util::{FutureExt, StreamExt};
 use sisa_messaging_core::{
     CodecError, Deliveries, Delivery, Envelope, EnvelopeError, InboxStore, JsonCodec, Message,
     MessageType, Source, StoreError, TransportPublisher, TransportSubscriber,
 };
+use sisa_telemetry_core::instruments;
+use sisa_telemetry_core::opentelemetry::{KeyValue, metrics::Histogram};
 use tokio::sync::watch;
 use tracing::Instrument;
 
 use crate::inbox::{EndpointInbox, InboxPipeline};
 use crate::{Handler, HandlerContext, HandlerError, NoInbox, RetryPolicy};
+
+// Seconds from receiving a delivery to settling it, per message type and how it was settled
+// (`ack`, `retry` or `reject`).
+static PROCESS_DURATION: LazyLock<Histogram<f64>> = LazyLock::new(|| {
+    let meter = instruments::meter(env!("CARGO_PKG_NAME"), env!("CARGO_PKG_VERSION"));
+    instruments::duration_histogram(
+        &meter,
+        "messaging.process.duration",
+        "Duration of handling a delivery, until it is settled",
+    )
+});
 
 pub(crate) type BoxFuture<'life, Output> = Pin<Box<dyn Future<Output = Output> + Send + 'life>>;
 
@@ -379,11 +392,19 @@ impl<Codec> Endpoint<Codec> {
     ) where
         Transport: TransportPublisher + TransportSubscriber,
     {
+        let started = std::time::Instant::now();
         let attempt = delivery.attempt();
         let envelope = delivery.envelope();
         let id = envelope.id;
+        let message_type = envelope.message_type.to_string();
+        // Named `{destination} process`, as the OpenTelemetry messaging conventions name a
+        // consumer span; the destination is the message type a transport publishes it under.
         let span = tracing::info_span!(
             "handle",
+            otel.name = format!("{message_type} process"),
+            otel.status_code = tracing::field::Empty,
+            messaging.operation.type = "process",
+            messaging.destination.name = %message_type,
             endpoint = %self.name,
             message_type = %envelope.message_type,
             message_id = %id,
@@ -402,13 +423,20 @@ impl<Codec> Endpoint<Codec> {
             attempt,
         );
 
-        let result = match self.pipeline.run(context).instrument(span).await {
+        let result = match self.pipeline.run(context).instrument(span.clone()).await {
             Ok(held) => send_held(transport, &held).await,
             Err(failure) => Err(failure),
         };
+        if result.is_err() {
+            span.record("otel.status_code", "ERROR");
+        }
 
+        let mut outcome = "reject";
         let settled = match result {
-            Ok(()) => delivery.ack().await,
+            Ok(()) => {
+                outcome = "ack";
+                delivery.ack().await
+            }
             Err(Failure::Handler(error)) if !self.retry.is_last(attempt) => {
                 tracing::warn!(
                     endpoint = %self.name,
@@ -418,6 +446,7 @@ impl<Codec> Endpoint<Codec> {
                     error = error.message(),
                     "handler failed; retrying",
                 );
+                outcome = "retry";
                 delivery.retry(self.retry.delay(attempt)).await
             }
             Err(Failure::Handler(error) | Failure::Undecodable(error)) => {
@@ -443,11 +472,19 @@ impl<Codec> Endpoint<Codec> {
                             error = %publish_error,
                             "could not send to the error destination; retrying",
                         );
+                        outcome = "retry";
                         delivery.retry(self.retry.delay(attempt)).await
                     }
                 }
             }
         };
+        PROCESS_DURATION.record(
+            started.elapsed().as_secs_f64(),
+            &[
+                KeyValue::new("messaging.destination.name", message_type),
+                KeyValue::new("sisa.messaging.outcome", outcome),
+            ],
+        );
         // A delivery the broker didn't settle comes again, so this only needs a record.
         if let Err(error) = settled {
             tracing::warn!(
