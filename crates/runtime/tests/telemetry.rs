@@ -13,6 +13,8 @@ mod support;
 use sisa_messaging_core::Publisher;
 use sisa_messaging_runtime::InMemoryTransport;
 use sisa_messaging_testing::eventually;
+use sisa_telemetry::opentelemetry::KeyValue;
+use sisa_telemetry::opentelemetry::trace::Status;
 use sisa_telemetry::testing;
 use tracing::Instrument;
 
@@ -31,12 +33,12 @@ async fn a_handling_starts_a_new_trace_linked_to_the_publish() {
         .await
         .unwrap();
     eventually("the handling's span", async || {
-        captured.span("handle").is_some()
+        captured.span("orders.order_placed.v1 process").is_some()
     })
     .await;
 
     let placed = captured.span("place_order").unwrap().span_context;
-    let handled = captured.span("handle").unwrap();
+    let handled = captured.span("orders.order_placed.v1 process").unwrap();
     assert_ne!(handled.span_context.trace_id(), placed.trace_id());
     assert_eq!(handled.links.len(), 1);
     assert_eq!(handled.links[0].span_context.trace_id(), placed.trace_id());
@@ -53,5 +55,42 @@ async fn a_handling_starts_a_new_trace_linked_to_the_publish() {
     assert_eq!(
         invoice.trace.unwrap().traceparent,
         traceparent(&handled.span_context)
+    );
+
+    let attribute = |key: &str| {
+        handled
+            .attributes
+            .iter()
+            .find(|each| each.key.as_str() == key)
+            .map(|each| each.value.to_string())
+    };
+    assert_eq!(
+        attribute("messaging.operation.type").as_deref(),
+        Some("process")
+    );
+    assert_eq!(
+        attribute("messaging.destination.name").as_deref(),
+        Some("orders.order_placed.v1")
+    );
+    assert_eq!(handled.status, Status::Unset);
+
+    // The handling took a duration, by message type and how it was settled.
+    eventually("the handling's duration", async || {
+        captured.metric("messaging.process.duration").is_some()
+    })
+    .await;
+    let [point] = captured
+        .metric("messaging.process.duration")
+        .unwrap()
+        .points
+        .try_into()
+        .unwrap();
+    assert_eq!(point.count, 1);
+    assert_eq!(
+        point.attributes,
+        [
+            KeyValue::new("messaging.destination.name", "orders.order_placed.v1"),
+            KeyValue::new("sisa.messaging.outcome", "ack"),
+        ]
     );
 }
