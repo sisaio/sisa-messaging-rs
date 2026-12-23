@@ -11,11 +11,18 @@ use sqlx::migrate::{Migration, MigrationType, Migrator};
 
 /// Every migration in `migrations/`, in order: the version and the description as sqlx-cli takes
 /// them from the file name, and the SQL, unchanged.
-const MIGRATIONS: [(i64, &str, &str); 1] = [(
-    20_261_104_000_000,
-    "create outbox and inbox",
-    include_str!("../migrations/20261104000000_create_outbox_and_inbox.sql"),
-)];
+const MIGRATIONS: [(i64, &str, &str); 2] = [
+    (
+        20_261_104_000_000,
+        "create outbox and inbox",
+        include_str!("../migrations/20261104000000_create_outbox_and_inbox.sql"),
+    ),
+    (
+        20_261_223_000_000,
+        "drop outbox status check",
+        include_str!("../migrations/20261223000000_drop_outbox_status_check.sql"),
+    ),
+];
 
 /// The outbox and inbox migrations. Run it on a connection whose `search_path` is the schema the
 /// tables go in, as with sqlx-cli. Its bookkeeping goes in that schema's `_sqlx_migrations`

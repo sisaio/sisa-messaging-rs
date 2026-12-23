@@ -122,7 +122,7 @@ two-letter prefix and the table, then the columns or purpose, within PostgreSQL'
 | `pk_` | Primary key | `pk_outbox_messages` |
 | `uq_` | Unique constraint | `uq_inbox_receipts_endpoint_message` |
 | `fk_` | Foreign key | none yet |
-| `ck_` | Check constraint | `ck_outbox_messages_status` |
+| `ck_` | Check constraint | none: the library checks its own values ([ADR-0011](adr/0011-no-check-on-the-outbox-status.md)) |
 | `ix_` | Index | `ix_outbox_messages_due` |
 
 Constraints go inside `CREATE TABLE`. PostgreSQL has no inline index syntax, so an index that
@@ -142,13 +142,12 @@ CREATE TABLE outbox_messages (
     data_schema       text,
     attributes        jsonb       NOT NULL,              -- time, correlation, trace, extensions
     data              bytea       NOT NULL,
-    status            text        NOT NULL DEFAULT 'pending',
+    status            text        NOT NULL DEFAULT 'pending', -- or 'dispatched', 'failed'
     available_at      timestamptz NOT NULL DEFAULT now(),     -- due time, moved forward by a claim
     attempts          integer     NOT NULL DEFAULT 0,
     last_error        text,
     dispatched_at     timestamptz,
-    CONSTRAINT pk_outbox_messages PRIMARY KEY (created_at, id),
-    CONSTRAINT ck_outbox_messages_status CHECK (status IN ('pending', 'dispatched', 'failed'))
+    CONSTRAINT pk_outbox_messages PRIMARY KEY (created_at, id)
 ) PARTITION BY RANGE (created_at);
 CREATE INDEX ix_outbox_messages_due ON outbox_messages (available_at, id)
     WHERE status = 'pending';
