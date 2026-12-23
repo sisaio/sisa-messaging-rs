@@ -48,6 +48,11 @@ WITH claimed AS (
 SELECT * FROM claimed ORDER BY id;
 ```
 
+The [outbox table](../formats.md#postgresql-tables) has no check on `status`
+([ADR-0011](../adr/0011-no-check-on-the-outbox-status.md)). Only a `pending` row is claimed, and a row
+with any status but `pending` and `dispatched` counts as failed, so a value mistyped in a retry by
+hand is not sent, but its partition never expires and the maintenance worker warns about it.
+
 A receipt is `INSERT ... ON CONFLICT DO NOTHING`; no row inserted means a duplicate.
 
 The partition store runs the DDL the runtime's maintenance worker asks for, one instance at a

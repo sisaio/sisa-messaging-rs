@@ -229,6 +229,26 @@ async fn a_partition_with_pending_or_failed_outbox_rows_survives_its_retention()
 }
 
 #[tokio::test]
+async fn a_partition_with_an_unknown_outbox_status_survives_its_retention() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    let store = PostgresPartitions::outbox(pool.clone());
+    let [mistyped, dispatched, _] = old_partitions(&store).await;
+    outbox_row(&pool, mistyped, "Pending").await;
+    outbox_row(&pool, dispatched, "dispatched").await;
+
+    let bus = maintained(store, retention(7, Expiry::Drop)).await;
+
+    let name = partition("outbox_messages", dispatched);
+    eventually("the dispatched partition to be dropped", async || {
+        !exists(&pool, &name).await
+    })
+    .await;
+    assert!(attached(&pool, &partition("outbox_messages", mistyped)).await);
+    bus.shutdown().await;
+}
+
+#[tokio::test]
 async fn the_store_counts_the_rows_of_the_default_partition() {
     let postgres = Postgres::start().await;
     let pool = migrated(&postgres).await;

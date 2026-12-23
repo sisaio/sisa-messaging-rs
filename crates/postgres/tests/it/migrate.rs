@@ -83,17 +83,23 @@ async fn the_migrations_create_both_tables_in_the_search_path_schema() {
 }
 
 #[tokio::test]
-async fn the_script_run_by_hand_creates_the_same_tables() {
+async fn the_scripts_run_by_hand_create_the_same_tables() {
     let postgres = Postgres::start().await;
     let pool = messaging_pool(&postgres).await;
-    let script = migrations().join("20261104000000_create_outbox_and_inbox.sql");
+    let mut scripts: Vec<_> = std::fs::read_dir(migrations())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    scripts.sort();
 
-    sqlx::raw_sql(sqlx::AssertSqlSafe(
-        std::fs::read_to_string(script).unwrap(),
-    ))
-    .execute(&pool)
-    .await
-    .unwrap();
+    for script in scripts {
+        sqlx::raw_sql(sqlx::AssertSqlSafe(
+            std::fs::read_to_string(script).unwrap(),
+        ))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
 
     assert_eq!(tables(&pool, "messaging").await.len(), 20);
 }
@@ -120,7 +126,6 @@ async fn every_constraint_and_index_is_named() {
     assert_eq!(
         names,
         [
-            "ck_outbox_messages_status",
             "ix_outbox_messages_due",
             "ix_outbox_messages_id",
             "pk_inbox_receipts",

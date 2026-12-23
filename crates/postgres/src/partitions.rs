@@ -138,9 +138,12 @@ impl PostgresPartitions {
         Ok(())
     }
 
+    /// A status the library doesn't know, such as a typo in a retry by hand, counts as `failed`:
+    /// its message was never sent, so its partition must not expire.
     async fn count_unsent(&self, partition: &mut PartitionInfo) -> Result<(), StoreError> {
         let sql = format!(
-            "SELECT count(*) FILTER (WHERE status = 'pending'), count(*) FILTER (WHERE status = 'failed') FROM {}",
+            "SELECT count(*) FILTER (WHERE status = 'pending'),
+                    count(*) FILTER (WHERE status NOT IN ('pending', 'dispatched')) FROM {}",
             quoted(&partition.name)
         );
         let (pending, failed): (i64, i64) = sqlx::query_as(AssertSqlSafe(sql))

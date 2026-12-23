@@ -76,7 +76,8 @@ pub struct PartitionInfo {
     pub to: Date,
     /// How many of its outbox rows are still `pending`; 0 for the inbox.
     pub pending: u64,
-    /// How many of its outbox rows are `failed`; 0 for the inbox.
+    /// How many of its outbox rows are `failed`, or have a status the library doesn't know; 0 for
+    /// the inbox.
     pub failed: u64,
 }
 
