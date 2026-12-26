@@ -238,9 +238,10 @@ impl Group {
     }
 
     /// The pending entries of the group's streams that no consumer has touched for the ack wait.
-    async fn look_for_due(&self) -> Result<VecDeque<Due>, TransportError> {
+    async fn look_for_due(&self) -> Result<(VecDeque<Due>, bool), TransportError> {
         let idle = millis(self.ack_wait());
         let mut due = VecDeque::new();
+        let mut full = false;
         for stream in &self.streams {
             let mut command = redis::cmd("XPENDING");
             command
@@ -264,13 +265,14 @@ impl Group {
                 }
                 Err(error) => return Err(error),
             };
+            full |= pending.ids.len() >= CLAIM_BATCH;
             due.extend(pending.ids.into_iter().map(|entry| Due {
                 stream: stream.clone(),
                 id: entry.id,
                 delivered: entry.times_delivered,
             }));
         }
-        Ok(due)
+        Ok((due, full))
     }
 
     /// Takes an entry over for this consumer if it is still idle for the ack wait, so only one
@@ -415,7 +417,8 @@ impl Group {
     /// Looks for entries to take over once the look interval has passed, and for idle consumers
     /// every so many looks. A look also gets a deleted stream its group back.
     async fn look(&self, reading: &mut Reading) -> Result<(), TransportError> {
-        if Instant::now() < reading.next_look {
+        // Drain candidates from every stream before a full first stream can replace them.
+        if !reading.due.is_empty() || Instant::now() < reading.next_look {
             return Ok(());
         }
         reading.next_look = Instant::now() + self.look_interval();
@@ -424,17 +427,9 @@ impl Group {
             self.remove_idle_consumers().await;
             self.trim_streams().await;
         }
-        reading.due = self.look_for_due().await?;
-        // A full batch on a stream leaves more behind: look again at once, not a quarter of the
-        // ack wait later.
-        let full = self.streams.iter().any(|stream| {
-            reading
-                .due
-                .iter()
-                .filter(|due| &due.stream == stream)
-                .count()
-                >= CLAIM_BATCH
-        });
+        let (due, full) = self.look_for_due().await?;
+        reading.due = due;
+        // A full stream may have more work once these candidates have been tried.
         if full {
             reading.next_look = Instant::now();
         }
@@ -593,6 +588,16 @@ impl Group {
             if let Some((entry, attempt)) = self.take_over(&due).await? {
                 return self.deliver(due.stream, entry, attempt).await;
             }
+            // A competitor may be draining this stream. Try the other streams before
+            // refreshing its candidates instead of issuing a claim for every stale id.
+            while reading
+                .due
+                .front()
+                .is_some_and(|next| next.stream == due.stream)
+            {
+                reading.due.pop_front();
+            }
+            reading.next_look = Instant::now();
         }
 
         // `BLOCK 0` would wait forever.

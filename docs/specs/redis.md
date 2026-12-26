@@ -58,6 +58,11 @@ delivery only once the one before is settled, so its retries are never behind a 
 that reads the transport itself and asks for the next delivery while it still handles one may get
 a retry it set meanwhile up to a quarter of the ack wait late.
 
+A recovery scan takes up to 100 pending candidates per stream. It gives each stream a
+turn before scanning again, even when one stream fills its batch. A missed claim skips
+the rest of that stream's stale candidates until the next scan. Each claim still checks
+idle time on the server. Locally scheduled retries keep their priority.
+
 ## Guarantees and limits
 
 The library's guarantees are in [Architecture](../architecture.md#guarantees-and-limits). On

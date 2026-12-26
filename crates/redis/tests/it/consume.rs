@@ -728,3 +728,67 @@ async fn streams_that_get_no_more_messages_are_trimmed_by_the_max_age() {
     })
     .await;
 }
+
+// Leave a full backlog with an absent consumer, already idle for the ack wait.
+async fn pending_backlog(redis: &Redis, message_type: &str) {
+    let mut connection = redis.connection().await;
+    let stream = format!("sisa:{message_type}");
+    let mut writes = redis::pipe();
+    for _ in 0..500 {
+        let message = envelope_of(message_type);
+        writes.cmd("XADD").arg(&stream).arg("*");
+        for (name, value) in message.to_attributes() {
+            writes.arg(format!("ce_{name}")).arg(value);
+        }
+        writes.arg("data").arg(&message.data[..]);
+    }
+    let ids: Vec<String> = writes.query_async(&mut connection).await.unwrap();
+    redis::cmd("XREADGROUP")
+        .arg(&[
+            "GROUP", "billing", "absent", "COUNT", "500", "STREAMS", &stream, ">",
+        ])
+        .query_async::<()>(&mut connection)
+        .await
+        .unwrap();
+    redis::cmd("XCLAIM")
+        .arg(&stream)
+        .arg("billing")
+        .arg("absent")
+        .arg(0)
+        .arg(ids)
+        .arg(&["IDLE", "60000", "JUSTID"])
+        .query_async::<()>(&mut connection)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn a_full_recovery_batch_makes_progress_on_both_streams() {
+    let redis = Redis::start().await;
+    let transport = RedisTransport::connect(settings(&redis)).await.unwrap();
+    let types = ["orders.order_placed.v1", "orders.order_paid.v1"];
+    let endpoint = EndpointSpec::new(
+        "billing",
+        types.map(|name| MessageType::new(name).unwrap()).into(),
+    );
+    let mut first = transport.subscribe(&endpoint).await.unwrap();
+    let mut second = transport.subscribe(&endpoint).await.unwrap();
+    for name in types {
+        pending_backlog(&redis, name).await;
+    }
+
+    let mut seen = HashSet::new();
+    let mut early = HashSet::new();
+    for index in 0..1_000 {
+        let delivery = tokio::select! {
+            delivery = next(&mut first) => delivery,
+            delivery = next(&mut second) => delivery,
+        };
+        if index < 200 {
+            early.insert(delivery.envelope().message_type.clone());
+        }
+        assert!(seen.insert(delivery.envelope().id));
+        delivery.ack().await.unwrap();
+    }
+    assert_eq!(early.len(), 2, "one stream displaced the other");
+}
