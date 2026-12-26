@@ -128,10 +128,13 @@ impl PostgresPartitions {
             from.to_string().replace('-', "")
         );
         let sql = format!(
-            "CREATE TABLE {} PARTITION OF {} FOR VALUES FROM ('{from} 00:00+00') TO ('{to} 00:00+00')",
+            "SET LOCAL lock_timeout = '1s';
+             CREATE TABLE {} PARTITION OF {} FOR VALUES FROM ('{from} 00:00+00') TO ('{to} 00:00+00')",
             quoted(&name),
             self.table.name(),
         );
+        // One simple query runs both statements in the same implicit transaction.
+        // A queued CREATE blocks later writers, so keep its lock wait short.
         sqlx::raw_sql(AssertSqlSafe(sql))
             .execute(&self.pool)
             .await

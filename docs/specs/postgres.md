@@ -61,6 +61,9 @@ hand is not sent, but its partition never expires and the maintenance worker war
 
 A receipt is `INSERT ... ON CONFLICT DO NOTHING`; no row inserted means a duplicate.
 
+Creating a partition waits up to one second per lock. A blocked creation reports an error,
+leaves the connection's timeout unchanged and can be retried on the next maintenance pass.
+
 The partition store runs the DDL the runtime's maintenance worker asks for, one instance at a
 time through a session advisory lock on the table:
 [Partitions and retention](runtime.md#partitions-and-retention). The lock is held on a connection

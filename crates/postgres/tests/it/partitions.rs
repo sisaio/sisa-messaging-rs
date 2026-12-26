@@ -119,6 +119,35 @@ async fn a_new_interval_starts_where_the_existing_partitions_end() {
 }
 
 #[tokio::test]
+async fn partition_creation_stops_waiting_for_a_writer() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    let store = PostgresPartitions::outbox(pool.clone());
+    let mut writer = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE ONLY outbox_messages IN ROW EXCLUSIVE MODE")
+        .execute(&mut *writer)
+        .await
+        .unwrap();
+    let day = today().add_days(10);
+
+    let result = tokio::time::timeout(
+        Duration::from_secs(5),
+        store.ensure_partitions(PartitionInterval::Day, day, 1),
+    )
+    .await
+    .expect("creation should time out while the writer still holds its lock");
+    let error = result.unwrap_err();
+    assert!(error.to_string().contains("lock timeout"), "{error}");
+
+    writer.rollback().await.unwrap();
+    store
+        .ensure_partitions(PartitionInterval::Day, day, 1)
+        .await
+        .unwrap();
+    assert!(attached(&pool, &partition("outbox_messages", day)).await);
+}
+
+#[tokio::test]
 async fn one_instance_holds_the_lock_at_a_time() {
     let postgres = Postgres::start().await;
     let pool = migrated(&postgres).await;
