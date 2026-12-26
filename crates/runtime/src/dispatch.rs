@@ -41,7 +41,9 @@ pub struct DispatchSettings {
     /// again with the same id; the dispatcher publishes no row of a batch whose lease ran out.
     pub lease: Duration,
     /// How many publishes a row gets, and how long a failed one waits: 10 attempts, one second
-    /// apart at first and at most a minute apart, by default, about five minutes in all.
+    /// apart at first and at most a minute apart, by default. A publish still waiting when the
+    /// lease ends counts as one attempt and gets no additional delay. The broker may have
+    /// stored it, so a retry keeps the message id.
     pub retry: RetryPolicy,
 }
 
@@ -87,17 +89,23 @@ async fn put_back<Store: OutboxStore>(
     settings: &DispatchSettings,
     record: &OutboxRecord,
     error: &str,
+    timed_out: bool,
 ) {
     let attempt = record.attempts.saturating_add(1);
     let id = record.envelope.id;
     let marked = if settings.retry.is_last(attempt) {
-        tracing::error!(%id, attempt, error, "could not publish an outbox row; it is marked failed");
+        tracing::error!(%id, attempt, timed_out, error, "last outbox attempt was not confirmed");
         store.mark_failed(record, error).await
     } else {
-        tracing::warn!(%id, attempt, error, "could not publish an outbox row; it is retried");
-        store
-            .mark_retry(record, error, settings.retry.delay(attempt))
-            .await
+        tracing::warn!(%id, attempt, timed_out, error, "outbox attempt was not confirmed");
+        // A timeout has already waited out the lease. Another delay would put the
+        // untouched rows of this batch ahead of the first one.
+        let delay = if timed_out {
+            Duration::ZERO
+        } else {
+            settings.retry.delay(attempt)
+        };
+        store.mark_retry(record, error, delay).await
     };
     if let Err(mark_error) = marked {
         tracing::warn!(%id, error = %mark_error, "could not mark an outbox row; it comes back after its lease");
@@ -141,11 +149,18 @@ where
             // The rest wait for their lease, so they go out after this one, in order, and an
             // outage costs one attempt a round rather than one for every row of the batch.
             Ok(Err(error)) => {
-                put_back(store, settings, record, &error.to_string()).await;
+                put_back(store, settings, record, &error.to_string(), false).await;
                 break;
             }
             Err(_elapsed) => {
-                tracing::warn!(id = %record.envelope.id, "the lease ran out while publishing an outbox row; it is claimed again");
+                put_back(
+                    store,
+                    settings,
+                    record,
+                    "publish timed out before broker confirmation",
+                    true,
+                )
+                .await;
                 break;
             }
         }
@@ -178,5 +193,106 @@ pub(crate) async fn run<Store, Transport>(
             _ = stop.changed() => break,
             () = tokio::time::sleep(settings.poll_interval) => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Mutex;
+    use std::time::Duration;
+
+    use sisa_messaging_core::{
+        ContentType, Envelope, MessageId, MessageType, OutboxRecord, OutboxStore, Source,
+        StoreError, Timestamp, TransportError, TransportPublisher,
+    };
+    use tokio::sync::watch;
+
+    use super::{DispatchSettings, round};
+
+    struct Store(Mutex<Vec<OutboxRecord>>);
+
+    impl OutboxStore for Store {
+        type Connection = ();
+
+        async fn insert(&self, _: &mut (), _: &[Envelope]) -> Result<(), StoreError> {
+            unreachable!()
+        }
+
+        async fn claim(&self, _: usize, _: Duration) -> Result<Vec<OutboxRecord>, StoreError> {
+            Ok(self.0.lock().unwrap().clone())
+        }
+
+        async fn mark_retry(
+            &self,
+            record: &OutboxRecord,
+            error: &str,
+            delay: Duration,
+        ) -> Result<(), StoreError> {
+            let mut rows = self.0.lock().unwrap();
+            assert_eq!(&rows[0], record);
+            assert!(error.contains("timed out"));
+            assert!(delay.is_zero());
+            rows[0].attempts += 1;
+            Ok(())
+        }
+
+        async fn mark_failed(&self, record: &OutboxRecord, error: &str) -> Result<(), StoreError> {
+            assert!(error.contains("timed out"));
+            assert_eq!(&self.0.lock().unwrap().remove(0), record);
+            Ok(())
+        }
+
+        async fn mark_dispatched(&self, records: &[OutboxRecord]) -> Result<(), StoreError> {
+            assert_eq!(records, [self.0.lock().unwrap().remove(0)]);
+            Ok(())
+        }
+    }
+
+    struct Stalled {
+        first: MessageId,
+        sent: Mutex<Vec<MessageId>>,
+    }
+
+    impl TransportPublisher for Stalled {
+        async fn publish(&self, envelope: &Envelope) -> Result<(), TransportError> {
+            self.sent.lock().unwrap().push(envelope.id);
+            if envelope.id == self.first {
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        }
+    }
+
+    fn row() -> OutboxRecord {
+        let envelope = Envelope::new(
+            MessageType::new("order.v1").unwrap(),
+            Source::new("/orders").unwrap(),
+            ContentType::new("application/json").unwrap(),
+            bytes::Bytes::from_static(b"{}"),
+        );
+        OutboxRecord::new(envelope, Timestamp::now(), 0, Timestamp::now())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_deadlines_exhaust_only_the_stalled_rows_attempts() {
+        let rows = [row(), row()];
+        let [first, second] = rows.each_ref().map(|record| record.envelope.id);
+        let store = Store(Mutex::new(rows.into()));
+        let transport = Stalled {
+            first,
+            sent: Mutex::default(),
+        };
+        let mut settings = DispatchSettings::default();
+        settings.retry.attempts = 2;
+        let (_stop, receiver) = watch::channel(());
+
+        round(&store, &transport, &settings, &receiver).await;
+        assert_eq!(store.0.lock().unwrap()[0].attempts, 1);
+        round(&store, &transport, &settings, &receiver).await;
+        assert_eq!(store.0.lock().unwrap()[0].attempts, 0);
+        round(&store, &transport, &settings, &receiver).await;
+
+        assert!(store.0.lock().unwrap().is_empty());
+        assert_eq!(*transport.sent.lock().unwrap(), [first, first, second]);
     }
 }

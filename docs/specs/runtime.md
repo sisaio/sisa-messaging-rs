@@ -115,7 +115,12 @@ one, so a broker outage costs one attempt a round and doesn't put later rows ahe
 time forward by a lease, so the rows of a dispatcher that dies come back once the lease runs out,
 and several instances claim different rows. A dispatcher publishes no row of a batch whose lease
 ran out, and gives up waiting on a publish when the lease runs out, since another instance may hold
-the row by then. The envelope keeps its id in the outbox, so a
+the row by then. A publish still waiting at the deadline consumes one attempt. The
+dispatcher records the timeout in `last_error` and logs `timed_out=true` with the id and attempt.
+The lease has already elapsed, so the row is due immediately or marked failed on the final
+attempt. The store ignores a late mark if another dispatcher has reclaimed the row. The round
+stops without charging later rows. A timeout leaves broker acceptance uncertain, even when
+the row is marked failed. The envelope keeps its id in the outbox, so a
 row published twice (a crash between the publish and the mark) reaches the broker with the same
 id: JetStream drops it inside its duplicate window, Iggy and Redis keep both, and an inbox drops it after. A row that doesn't
 read back as an envelope is marked `failed` by the claim, so it can't hold up the others.
