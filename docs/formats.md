@@ -103,6 +103,9 @@ group's pending entries, is in the [Redis spec](specs/redis.md#behaviour).
 
 ## PostgreSQL tables
 
+**Upgrading an existing schema?** Follow the [status migration steps](#outbox-status-upgrade)
+before running all pending migrations.
+
 Created by the SQL migrations in [`crates/postgres/migrations`](../crates/postgres/migrations), which the
 application runs itself: with `sqlx migrate run --source crates/postgres/migrations` in its deploy
 pipeline, or by hand with psql, into a schema created beforehand. Pick one way per schema: a psql
@@ -182,3 +185,22 @@ CREATE TABLE inbox_receipts_default PARTITION OF inbox_receipts DEFAULT;
 
 The claim and the receipt, as statements, are in the
 [PostgreSQL spec](specs/postgres.md#behaviour).
+
+### Outbox status upgrade
+
+Migration `20261223000000` drops the check on outbox status. An old maintenance worker counts
+only `pending` and `failed`. It can detach or drop a partition containing a mistyped status
+such as `Pending`. The advisory lock allows any one worker, including an old one, to run.
+
+1. Keep the check in place while old workers can expire outbox partitions. Pause automatic
+   migrations at startup. With the Rust migrator, use
+   `migrator().run_to(20_261_104_000_000, &pool).await?` for this stage. With psql or sqlx-cli,
+   leave the existing schema at the first migration.
+2. Upgrade **every** worker sharing the schema, including scheduled jobs. Confirm they count
+   [unknown statuses as failed](specs/postgres.md#behaviour). They work with the check in place.
+3. Run the remaining migrations using the same method as before. Resume automatic migrations.
+
+If the check is already gone, stop older maintenance workers or disable their outbox expiry
+(`retention_days = None`) and wait for running passes to finish. Do this **before** a rollback
+as well. Keep expiry disabled on old workers while the check is absent, even if a query finds
+no unknown statuses today. A later manual retry can introduce one. Leave migration history intact.

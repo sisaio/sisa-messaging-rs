@@ -4,6 +4,10 @@
 //!
 //! # Tables
 //!
+//! When upgrading, keep the status check until every outbox maintenance worker counts unknown
+//! statuses as failed. An older worker can expire an unsent row after migration 20261223000000.
+//! Disable outbox expiry on older workers before rolling back.
+//!
 //! The tables come from the SQL migrations in this crate's
 //! [`migrations`](https://github.com/sisaio/sisa-messaging-rs/tree/main/crates/postgres/migrations)
 //! folder, which the application runs itself, for example in its deploy pipeline, after creating

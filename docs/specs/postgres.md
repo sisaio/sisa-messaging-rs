@@ -12,6 +12,9 @@ application runs: with sqlx-cli, with psql, or from Rust with `migrator()` (feat
 [ADR-0010](../adr/0010-migrations-also-ship-as-a-rust-migrator.md)), which records the same
 versions and checksums as sqlx-cli.
 
+When upgrading a shared schema, [stage the status migration](../formats.md#outbox-status-upgrade)
+so older maintenance workers cannot expire unsent rows.
+
 ## Public contract
 
 Main types: `PostgresOutbox`, `PostgresInbox` and `PostgresPartitions`, which implement core's

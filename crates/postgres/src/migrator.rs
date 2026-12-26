@@ -27,6 +27,11 @@ const MIGRATIONS: [(i64, &str, &str); 2] = [
 /// The outbox and inbox migrations. Run it on a connection whose `search_path` is the schema the
 /// tables go in, as with sqlx-cli. Its bookkeeping goes in that schema's `_sqlx_migrations`
 /// unless the caller names another table ([`Migrator::dangerous_set_table_name`]).
+///
+/// If older workers still expire outbox partitions, stop at the first migration with
+/// `migrator().run_to(20_261_104_000_000, &pool).await?`. Run the remaining migrations after
+/// all workers count unknown statuses as failed. An older worker can expire those rows once
+/// migration 20261223000000 drops the status check.
 #[must_use]
 pub fn migrator() -> Migrator {
     Migrator::with_migrations(

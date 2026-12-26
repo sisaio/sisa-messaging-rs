@@ -228,6 +228,40 @@ async fn a_partition_with_pending_or_failed_outbox_rows_survives_its_retention()
     bus.shutdown().await;
 }
 
+#[cfg(feature = "migrate")]
+#[tokio::test]
+async fn the_status_check_protects_old_workers_until_the_upgrade_finishes() {
+    let postgres = Postgres::start().await;
+    let pool = crate::migrate::messaging_pool(&postgres).await;
+    let migrations = sisa_messaging_postgres::migrator();
+    migrations.run_to(20_261_104_000_000, &pool).await.unwrap();
+
+    let store = PostgresPartitions::outbox(pool.clone());
+    let [day, _, _] = old_partitions(&store).await;
+    outbox_row(&pool, day, "failed").await;
+    let retry = "UPDATE outbox_messages SET status = 'Pending'";
+    let error = sqlx::query(retry).execute(&pool).await.unwrap_err();
+    assert_eq!(
+        error.as_database_error().unwrap().constraint(),
+        Some("ck_outbox_messages_status")
+    );
+    let before = store.expirable(today()).await.unwrap();
+    assert_eq!(before[0].failed, 1);
+
+    // Once all maintenance workers use the new count, finish the migration.
+    migrations.run(&pool).await.unwrap();
+    sqlx::query(retry).execute(&pool).await.unwrap();
+    let after = store.expirable(today()).await.unwrap();
+    assert_eq!(after[0].failed, 1);
+    let old_count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_messages WHERE status IN ('pending', 'failed')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(old_count, 0, "an old worker would expire this partition");
+}
+
 #[tokio::test]
 async fn a_partition_with_an_unknown_outbox_status_survives_its_retention() {
     let postgres = Postgres::start().await;
