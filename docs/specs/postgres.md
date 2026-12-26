@@ -28,6 +28,9 @@ the same millisecond may swap, which the guarantees already allow.
 An outbox write is one `INSERT ... VALUES` for up to 1,000 envelopes, so a transaction that
 publishes several events pays one round trip.
 
+The store validates each claimed row separately. If `attributes` is not a JSON object of strings
+or the envelope is invalid, it marks that row failed and returns the valid rows in the batch.
+
 A claim is one statement. The partial index holds only pending rows, so old partitions cost the
 claim next to nothing. `RETURNING` has no order of its own, so the outer query sorts the claimed
 rows:
