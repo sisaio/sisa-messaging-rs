@@ -43,7 +43,7 @@ type ClaimedRow = (
     Option<String>,
     String,
     Option<String>,
-    Json<BTreeMap<String, JsonValue>>,
+    Json<JsonValue>,
     Vec<u8>,
     i32,
     String,
@@ -59,7 +59,10 @@ fn record(row: ClaimedRow) -> Result<OutboxRecord, String> {
     let (id, created_at, message_type, source, subject, partition_key, content_type, schema) =
         (row.0, row.1, row.2, row.3, row.4, row.5, row.6, row.7);
     let mut attributes = BTreeMap::new();
-    for (name, value) in row.8.0 {
+    let Json(JsonValue::Object(values)) = row.8 else {
+        return Err("attributes must be a JSON object".to_owned());
+    };
+    for (name, value) in values {
         match value {
             JsonValue::String(value) => attributes.insert(name, value),
             other => return Err(format!("attribute `{name}` is {other}, not a string")),

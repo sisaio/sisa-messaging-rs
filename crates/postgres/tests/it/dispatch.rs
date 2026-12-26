@@ -619,3 +619,40 @@ async fn a_bus_with_a_zero_batch_size_doesnt_start() {
 
     assert!(matches!(result, Err(StartError::DispatchSettings(_))));
 }
+
+#[tokio::test]
+async fn non_object_attributes_fail_only_their_own_rows() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    let ids = commit_rows(&pool, 1).await;
+    sqlx::query(
+        "INSERT INTO outbox_messages (id, type, source, data_content_type, attributes, data)
+         SELECT gen_random_uuid(), 'orders.order_placed.v1', '/orders', 'application/json',
+                value, '\\x7b7d' FROM jsonb_array_elements('[[], null, 42, true, \"text\"]')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let store = PostgresOutbox::new(pool.clone());
+
+    let claimed = store.claim(10, Duration::from_secs(60)).await.unwrap();
+
+    assert_eq!(claimed.len(), 1);
+    assert_eq!(claimed[0].envelope.id, ids[0]);
+    store.mark_dispatched(&claimed).await.unwrap();
+    assert!(
+        store
+            .claim(10, Duration::from_secs(60))
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let failed: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM outbox_messages WHERE status = 'failed' AND attempts = 1
+         AND last_error LIKE '%attributes%'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(failed, 5);
+}
