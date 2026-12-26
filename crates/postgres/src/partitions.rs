@@ -146,16 +146,16 @@ impl PostgresPartitions {
     /// its message was never sent, so its partition must not expire.
     async fn count_unsent(&self, partition: &mut PartitionInfo) -> Result<(), StoreError> {
         let sql = format!(
-            "SELECT count(*) FILTER (WHERE status = 'pending'),
-                    count(*) FILTER (WHERE status NOT IN ('pending', 'dispatched')) FROM {}",
+            "SELECT count(*) FILTER (WHERE status = 'pending'), count(*)
+             FROM {} WHERE status <> 'dispatched'",
             quoted(&partition.name)
         );
-        let (pending, failed): (i64, i64) = sqlx::query_as(AssertSqlSafe(sql))
+        let (pending, unsent): (i64, i64) = sqlx::query_as(AssertSqlSafe(sql))
             .fetch_one(&self.pool)
             .await
             .map_err(database("counting a partition's unsent rows"))?;
         partition.pending = pending.unsigned_abs();
-        partition.failed = failed.unsigned_abs();
+        partition.failed = (unsent - pending).unsigned_abs();
         Ok(())
     }
 }

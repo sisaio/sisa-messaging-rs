@@ -97,6 +97,26 @@ async fn the_worker_creates_the_partitions_ahead() {
 }
 
 #[tokio::test]
+async fn retention_counts_only_unsent_rows_in_a_mixed_partition() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    let store = PostgresPartitions::outbox(pool.clone());
+    let [mixed, sent, _] = old_partitions(&store).await;
+    for status in ["dispatched", "pending", "failed", "Pending", "dispatched"] {
+        outbox_row(&pool, mixed, status).await;
+    }
+    outbox_row(&pool, sent, "dispatched").await;
+
+    let candidates = store.expirable(today()).await.unwrap();
+
+    let counts: Vec<_> = candidates
+        .iter()
+        .map(|row| (row.pending, row.failed))
+        .collect();
+    assert_eq!(counts, [(1, 2), (0, 0), (0, 0)]);
+}
+
+#[tokio::test]
 async fn a_new_interval_starts_where_the_existing_partitions_end() {
     let postgres = Postgres::start().await;
     let pool = migrated(&postgres).await;

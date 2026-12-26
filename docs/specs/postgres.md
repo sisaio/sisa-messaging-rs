@@ -82,6 +82,12 @@ SQL never names a schema: the connection's `search_path` picks it. No code delet
 inbox rows; data leaves only by expiring a partition
 ([ADR-0003](../adr/0003-rows-leave-by-partition.md)).
 
+For retention the store filters out dispatched rows and counts pending and total unsent rows.
+The difference counts all failures, including unknown statuses. A partial index
+on `status` where `status <> 'dispatched'` can help installations that often recheck large old
+partitions. The migrations leave it out because every pending insert would update it, even
+when retention is off.
+
 ## Errors
 
 The stores return core's [`StoreError`](core.md#errors) and have no error type of their own.
