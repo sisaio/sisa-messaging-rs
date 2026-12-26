@@ -133,17 +133,11 @@ impl Shared {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Holds the partition from `offset` on until `delay` has passed. Messages of the partition
-    /// read before then are dropped unsettled, since they are read again after the hold.
+    /// Holds the partition from `offset` on until `delay` has passed. Only queued messages
+    /// at or after this offset will be read again.
     fn hold(&self, partition: u32, offset: u64, attempt: u32, delay: Duration) {
         let mut partitions = self.partitions();
-        *partitions.generation.entry(partition).or_default() += 1;
-        partitions.attempts.insert((partition, offset), attempt);
-        // The messages from `offset` on come again, so they no longer wait for a commit.
-        if let Some(open) = partitions.open.get_mut(&partition) {
-            open.split_off(&offset);
-        }
-        partitions.merge_hold(partition, offset, Instant::now() + delay);
+        partitions.hold(partition, offset, attempt, Instant::now() + delay);
         drop(partitions);
         self.wake.notify_one();
     }
@@ -197,7 +191,7 @@ impl Shared {
 
 #[derive(Default)]
 struct Partitions {
-    /// Bumped by each hold, so deliveries read before it are dropped.
+    /// Identifies each read of an offset across holds and changes of ownership.
     generation: HashMap<u32, u64>,
     /// The offset each held partition reads again from, and when.
     held: HashMap<u32, (u64, Instant)>,
@@ -210,6 +204,23 @@ struct Partitions {
 }
 
 impl Partitions {
+    fn hold(&mut self, partition: u32, offset: u64, attempt: u32, due: Instant) {
+        *self.generation.entry(partition).or_default() += 1;
+        self.attempts.insert((partition, offset), attempt);
+        // The messages from `offset` on come again, so they no longer wait for a commit.
+        if let Some(open) = self.open.get_mut(&partition) {
+            open.split_off(&offset);
+        }
+        self.merge_hold(partition, offset, due);
+    }
+
+    fn is_current(&self, partition: u32, offset: u64, generation: u64) -> bool {
+        self.open
+            .get(&partition)
+            .and_then(|open| open.get(&offset))
+            .is_some_and(|(read_in, _)| *read_in == generation)
+    }
+
     /// Holds the partition from `offset` on until `due`. A hold already there keeps the lower
     /// offset and the later deadline, so no retry comes before the delay it asked for.
     fn merge_hold(&mut self, partition: u32, offset: u64, due: Instant) {
@@ -519,18 +530,14 @@ impl fmt::Debug for IggyDelivery {
 }
 
 impl IggyDelivery {
-    // Whether no hold of its partition came after it was read.
+    // A later hold can leave earlier deliveries open in their original generation.
     fn is_current(&self) -> bool {
         self.shared
             .partitions()
-            .generation
-            .get(&self.partition)
-            .copied()
-            .unwrap_or_default()
-            == self.generation
+            .is_current(self.partition, self.offset, self.generation)
     }
 
-    // Drops a delivery read before a hold of its partition, which reads it again.
+    // Discard an invalidated delivery without scheduling another hold.
     fn discard(mut self) {
         self.settled = true;
     }
@@ -581,5 +588,31 @@ impl Delivery for IggyDelivery {
     /// Commits the offset, so the endpoint never gets this message again.
     async fn reject(self) -> Result<(), TransportError> {
         self.commit().await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Instant, Partitions};
+
+    #[test]
+    fn a_later_hold_keeps_an_earlier_queued_delivery_current() {
+        let mut partitions = Partitions::default();
+        let open = partitions.open.entry(0).or_default();
+        open.insert(10, (0, None));
+        open.insert(11, (0, None));
+
+        // Copying the malformed message at 11 failed before the endpoint polled 10.
+        partitions.hold(0, 11, 1, Instant::now());
+
+        assert!(partitions.is_current(0, 10, 0));
+        assert!(!partitions.is_current(0, 11, 0));
+        let generation = partitions.generation[&0];
+        let replay = partitions.open.entry(0).or_default();
+        replay.insert(11, (generation, None));
+        assert!(!partitions.is_current(0, 11, 0));
+        assert!(partitions.is_current(0, 11, generation));
+        partitions.open.remove(&0);
+        assert!(!partitions.is_current(0, 10, 0));
     }
 }
