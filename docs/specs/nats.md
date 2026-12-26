@@ -26,6 +26,9 @@ Main types: `NatsTransport`, `NatsSettings` and `NatsDelivery`. The transport im
 | Broker deduplication | `Nats-Msg-Id` within the stream's duplicate window |
 | Order | Per subject, while one consumer holds the messages |
 
+The first level `_error` is reserved. Ordinary publishes and subscriptions using it fail.
+When updating a durable consumer, the transport removes filters that match error routes.
+
 ## Guarantees and limits
 
 The library's guarantees are in [Architecture](../architecture.md#guarantees-and-limits). On

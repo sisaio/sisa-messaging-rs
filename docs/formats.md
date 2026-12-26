@@ -57,6 +57,11 @@ fails, and an error copy cuts it there.
 
 ## NATS subjects and streams
 
+On NATS and Iggy the first level `_error` belongs to error destinations
+([ADR-0012](adr/0012-reserve-error-routes.md)). Before upgrading, drain ordinary messages
+on those routes and rename their types on both publishers and subscribers. Replace any wildcard
+filters that match error routes on existing NATS durables with explicit message subjects.
+
 | Thing | Name | Example |
 | --- | --- | --- |
 | Subject | `{prefix}.{message type}` | `sisa.orders.order_placed.v1` |

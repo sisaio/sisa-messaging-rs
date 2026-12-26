@@ -65,7 +65,8 @@ pub trait Message: Serialize + DeserializeOwned + Send + Sync + 'static {
 /// It is levels of lowercase letters, digits and `_`, joined by `.`, and its last level is the
 /// version of the message's shape, `v` and digits. That makes it valid as a NATS subject, a Kafka
 /// topic and an AMQP routing key, so it is the default destination. It is at most 249
-/// characters, Kafka's limit.
+/// characters, Kafka's limit. NATS and Iggy reserve the first level `_error` for error
+/// destinations and reject normal publishes and subscriptions that use it.
 ///
 /// ```
 /// use sisa_messaging_core::MessageType;

@@ -69,8 +69,14 @@ impl NatsTransport {
         &self.jetstream
     }
 
-    pub(crate) fn subject(&self, message_type: &MessageType) -> String {
-        format!("{}.{message_type}", self.settings.prefix)
+    pub(crate) fn subject(&self, message_type: &MessageType) -> Result<String, TransportError> {
+        if message_type.as_str().starts_with("_error.") {
+            return Err(broker(
+                "choosing a NATS subject",
+                "the _error prefix is reserved for error subjects",
+            ));
+        }
+        Ok(format!("{}.{message_type}", self.settings.prefix))
     }
 
     // Publishes and waits for the JetStream acknowledgement. A duplicate is acked too: the stream
@@ -95,7 +101,7 @@ impl NatsTransport {
 impl TransportPublisher for NatsTransport {
     async fn publish(&self, envelope: &Envelope) -> Result<(), TransportError> {
         self.publish_to(
-            self.subject(&envelope.message_type),
+            self.subject(&envelope.message_type)?,
             headers(envelope),
             envelope.data.clone(),
         )

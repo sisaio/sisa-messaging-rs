@@ -15,12 +15,26 @@ use sisa_messaging_core::{
 use crate::transport::{CE, MSG_ID, broker, insert};
 use crate::{NatsTransport, binding};
 
+// An existing durable can also have a wildcard filter installed outside the library.
+fn includes_errors(filter: &str, prefix: &str) -> bool {
+    let mut tokens = filter.split('.');
+    for level in prefix.split('.').chain(["_error"]) {
+        match tokens.next() {
+            Some(">") => return true,
+            Some("*") => {}
+            Some(token) if token == level => {}
+            _ => return false,
+        }
+    }
+    tokens.next().is_some()
+}
+
 impl TransportSubscriber for NatsTransport {
     type Delivery = NatsDelivery;
 
     /// Creates the endpoint's durable pull consumer, named after the endpoint and filtered on
     /// the subjects of its message types, and pulls its messages. When the consumer exists, its
-    /// filter gains the subjects it lacks and keeps the ones it has.
+    /// filter keeps previous message subjects unless they match error routes.
     ///
     /// A new consumer starts with the first message the stream holds on its subjects, so a new
     /// endpoint also gets what was published before it subscribed; an existing one keeps its
@@ -47,9 +61,9 @@ impl TransportSubscriber for NatsTransport {
             .message_types
             .iter()
             .map(|message_type| self.subject(message_type))
-            .collect();
+            .collect::<Result<_, _>>()?;
         // Instances of one endpoint may handle different types for a while, as in a rolling
-        // deploy, so the filter only widens: a subject dropped from it would be skipped by every
+        // deploy, so retain earlier message types: a subject dropped from it would be skipped by every
         // instance. JetStream can't change a consumer's deliver policy, so one created before
         // the policy was `All` keeps its own.
         let mut deliver_policy = consumer::DeliverPolicy::All;
@@ -61,6 +75,10 @@ impl TransportSubscriber for NatsTransport {
                         Some(info.config.filter_subject).filter(|subject| !subject.is_empty()),
                     );
                 for subject in existing {
+                    // Older durables may include error routes. Wildcards can match them too.
+                    if includes_errors(&subject, &self.settings().prefix) {
+                        continue;
+                    }
                     if !filter_subjects.contains(&subject) {
                         filter_subjects.push(subject);
                     }
@@ -237,5 +255,24 @@ impl Delivery for NatsDelivery {
     /// Terminates the message, so JetStream never delivers it to this endpoint again.
     async fn reject(self) -> Result<(), TransportError> {
         self.settle(AckKind::Term).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::includes_errors;
+
+    #[test]
+    fn only_filters_that_reach_error_subjects_are_removed() {
+        for filter in ["prod.sisa._error.v1", "prod.>", "*.sisa.*.v1", ">"] {
+            assert!(includes_errors(filter, "prod.sisa"), "{filter}");
+        }
+        for filter in [
+            "prod.sisa.orders.*",
+            "prod.sisa._error_log.v1",
+            "other.sisa.>",
+        ] {
+            assert!(!includes_errors(filter, "prod.sisa"), "{filter}");
+        }
     }
 }

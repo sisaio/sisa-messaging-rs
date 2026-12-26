@@ -14,6 +14,8 @@ Main types: `IggyTransport`, `IggySettings` and `IggyDelivery`. The transport im
 
 ## Behaviour
 
+The first level `_error` is reserved. Ordinary publishes and subscriptions using it fail.
+
 | Step | What the transport does |
 | --- | --- |
 | Publish | Sends to the message type's topic |

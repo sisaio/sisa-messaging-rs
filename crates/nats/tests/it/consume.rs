@@ -472,3 +472,45 @@ async fn an_endpoint_without_message_types_is_refused() {
     let endpoint = EndpointSpec::new("billing", Vec::new());
     assert!(transport.subscribe(&endpoint).await.is_err());
 }
+
+#[tokio::test]
+async fn normal_routes_cannot_use_the_error_destination() {
+    let server = Nats::start().await;
+    let transport = NatsTransport::connect(settings(&server)).await.unwrap();
+    let reserved = envelope_of("_error.v1");
+    let endpoint = EndpointSpec::new("v1", vec![reserved.message_type.clone()]);
+
+    assert!(transport.subscribe(&endpoint).await.is_err());
+    assert!(transport.publish(&reserved).await.is_err());
+    transport.publish_error("v1", &envelope()).await.unwrap();
+    transport
+        .publish(&envelope_of("_error_log.v1"))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn an_existing_durable_cannot_keep_an_error_filter() {
+    let nats = Nats::start().await;
+    let transport = NatsTransport::connect(settings(&nats)).await.unwrap();
+    let stream = nats.jetstream().await.get_stream("SISA").await.unwrap();
+    stream
+        .create_consumer(async_nats::jetstream::consumer::pull::Config {
+            durable_name: Some("billing".into()),
+            filter_subject: "sisa._error.v1".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let _deliveries = transport.subscribe(&billing()).await.unwrap();
+    let config = stream.consumer_info("billing").await.unwrap().config;
+    assert_eq!(
+        config
+            .filter_subjects
+            .into_iter()
+            .chain(Some(config.filter_subject).filter(|subject| !subject.is_empty()))
+            .collect::<Vec<_>>(),
+        ["sisa.orders.order_placed.v1"]
+    );
+}

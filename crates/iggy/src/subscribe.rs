@@ -47,6 +47,9 @@ impl TransportSubscriber for IggyTransport {
                 std::io::Error::other("an endpoint needs at least one message type"),
             ));
         }
+        for message_type in &endpoint.message_types {
+            Self::check_topic(message_type.as_str())?;
+        }
         let (sender, mut receiver) = mpsc::channel(1);
         for message_type in &endpoint.message_types {
             let topic = message_type.as_str();
