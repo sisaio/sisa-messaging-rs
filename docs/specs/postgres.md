@@ -64,6 +64,11 @@ time through a session advisory lock on the table:
 of its own, opened with the pool's settings but outside it, so a pass's queries never wait for a
 connection the lock is holding, however small the pool.
 
+Expiry detaches the partition inside a transaction. While the tables are locked, the store
+checks the outbox partition again for any row whose status differs from `dispatched`. If a
+writer committed such a row since the count, expiry rolls back and reports an error. Drop mode
+drops the detached table in the same transaction only after this check passes.
+
 ## Guarantees and limits
 
 The library's guarantees are in [Architecture](../architecture.md#guarantees-and-limits). The
