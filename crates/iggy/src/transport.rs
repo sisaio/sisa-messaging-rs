@@ -185,6 +185,16 @@ impl IggyTransport {
         Ok(())
     }
 
+    pub(crate) fn check_topic(topic: &str) -> Result<(), TransportError> {
+        if topic.starts_with("_error.") {
+            return Err(broker(
+                "choosing an Iggy topic",
+                "the _error prefix is reserved for error topics",
+            ));
+        }
+        Ok(())
+    }
+
     /// The topic an endpoint's error copies go to.
     pub(crate) fn error_topic(endpoint: &str) -> String {
         format!("_error.{endpoint}")
@@ -221,6 +231,7 @@ impl IggyTransport {
 
 impl TransportPublisher for IggyTransport {
     async fn publish(&self, envelope: &Envelope) -> Result<(), TransportError> {
+        Self::check_topic(envelope.message_type.as_str())?;
         let partitioning = match &envelope.partition_key {
             Some(key) => Partitioning::messages_key_str(key)
                 .map_err(|error| broker("partitioning by the partition key", error))?,

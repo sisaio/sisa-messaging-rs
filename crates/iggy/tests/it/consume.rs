@@ -509,3 +509,19 @@ async fn an_endpoint_without_message_types_is_refused() {
     let endpoint = EndpointSpec::new("billing", Vec::new());
     assert!(transport.subscribe(&endpoint).await.is_err());
 }
+
+#[tokio::test]
+async fn normal_routes_cannot_use_the_error_destination() {
+    let server = Iggy::start().await;
+    let transport = IggyTransport::connect(settings(&server)).await.unwrap();
+    let reserved = envelope_of("_error.v1");
+    let endpoint = EndpointSpec::new("v1", vec![reserved.message_type.clone()]);
+
+    assert!(transport.subscribe(&endpoint).await.is_err());
+    assert!(transport.publish(&reserved).await.is_err());
+    transport.publish_error("v1", &envelope()).await.unwrap();
+    transport
+        .publish(&envelope_of("_error_log.v1"))
+        .await
+        .unwrap();
+}

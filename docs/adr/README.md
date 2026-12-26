@@ -24,3 +24,4 @@ Don't re-propose an accepted decision without new evidence.
 | [0009](0009-trace-context-through-sisa-telemetry-core.md) | The runtime sets and reads trace context through `sisa-telemetry-core`; a handling starts a new trace that links to its publish | Proposed |
 | [0010](0010-migrations-also-ship-as-a-rust-migrator.md) | The migrations move into `crates/postgres/migrations`, and an opt-in `migrate` feature ships them as a sqlx `Migrator` (`migrator()`) with the same checksums | Proposed |
 | [0011](0011-no-check-on-the-outbox-status.md) | The outbox's `status` has no check constraint; a status the library doesn't know counts as failed | Proposed |
+| [0012](0012-reserve-error-routes.md) | Reserve the first level `_error` on NATS and Iggy | Proposed |
