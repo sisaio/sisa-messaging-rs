@@ -32,6 +32,10 @@ order; a delivery dropped unsettled is retried at once. The attempt is counted i
 starts from 1 again after a restart or a rebalance. An endpoint that stops handling a type stops
 reading that topic, where NATS keeps the type in its consumer's filter.
 
+If copying a malformed message to the error topic fails, the hold starts at that message.
+Earlier queued deliveries stay valid. The consumer can advance its checkpoint only through
+consecutive settled deliveries in the partition.
+
 ## Guarantees and limits
 
 The library's guarantees are in [Architecture](../architecture.md#guarantees-and-limits). On
