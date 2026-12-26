@@ -259,3 +259,26 @@ async fn the_store_counts_the_rows_of_the_default_partition() {
 
     assert_eq!(store.default_rows().await.unwrap(), 1);
 }
+
+#[tokio::test]
+async fn expiry_rechecks_rows_committed_after_the_count() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    let store = PostgresPartitions::outbox(pool.clone());
+    let _lock = store.try_lock().await.unwrap().unwrap();
+    let days = old_partitions(&store).await;
+    let candidates = store.expirable(today()).await.unwrap();
+
+    assert_eq!(candidates.len(), days.len());
+    let cases = [
+        (Expiry::Detach, "pending"),
+        (Expiry::Drop, "failed"),
+        (Expiry::Drop, "Pending"),
+    ];
+    for ((day, candidate), (mode, status)) in days.into_iter().zip(candidates).zip(cases) {
+        assert_eq!((candidate.pending, candidate.failed), (0, 0));
+        outbox_row(&pool, day, status).await;
+        assert!(store.expire(&candidate, mode).await.is_err());
+        assert!(attached(&pool, &candidate.name).await);
+    }
+}

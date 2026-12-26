@@ -24,7 +24,8 @@ const PARTITIONS: &str = r"
     ORDER BY bounds.lower";
 
 // How long expiring waits for the table's lock, which also holds up its writers meanwhile.
-const LOCK_TIMEOUT: &str = "SET LOCAL lock_timeout = '10s'";
+const EXPIRY_SETTINGS: &str =
+    "SET TRANSACTION ISOLATION LEVEL READ COMMITTED; SET LOCAL lock_timeout = '10s'";
 
 fn database(context: &'static str) -> impl FnOnce(sqlx::Error) -> StoreError {
     move |error| StoreError::Database {
@@ -265,27 +266,42 @@ impl PartitionStore for PostgresPartitions {
     }
 
     async fn expire(&self, partition: &PartitionInfo, mode: Expiry) -> Result<(), StoreError> {
-        let statement = match mode {
-            Expiry::Drop => format!("DROP TABLE {}", quoted(&partition.name)),
-            _ => format!(
-                "ALTER TABLE {} DETACH PARTITION {}",
-                self.table.name(),
-                quoted(&partition.name)
-            ),
-        };
+        let name = quoted(&partition.name);
+        let detach = format!("ALTER TABLE {} DETACH PARTITION {name}", self.table.name());
         let mut transaction = self
             .pool
             .begin()
             .await
             .map_err(database("expiring a partition"))?;
-        sqlx::raw_sql(LOCK_TIMEOUT)
+        sqlx::raw_sql(EXPIRY_SETTINGS)
             .execute(&mut *transaction)
             .await
             .map_err(database("expiring a partition"))?;
-        sqlx::raw_sql(AssertSqlSafe(statement))
+        // DETACH locks both tables and checks the parent. Until commit it can be rolled
+        // back, and a fresh snapshot sees any writer we waited for.
+        sqlx::raw_sql(AssertSqlSafe(detach))
             .execute(&mut *transaction)
             .await
             .map_err(database("expiring a partition"))?;
+        if self.table == Table::Outbox {
+            let check = format!("SELECT EXISTS (SELECT FROM {name} WHERE status <> 'dispatched')");
+            let unsent: bool = sqlx::query_scalar(AssertSqlSafe(check))
+                .fetch_one(&mut *transaction)
+                .await
+                .map_err(database("checking the locked outbox partition"))?;
+            if unsent {
+                return Err(StoreError::Database {
+                    context: "expiring an outbox partition",
+                    source: Box::new(std::io::Error::other("the partition now holds unsent rows")),
+                });
+            }
+        }
+        if mode == Expiry::Drop {
+            sqlx::raw_sql(AssertSqlSafe(format!("DROP TABLE {name}")))
+                .execute(&mut *transaction)
+                .await
+                .map_err(database("dropping a partition"))?;
+        }
         transaction
             .commit()
             .await
