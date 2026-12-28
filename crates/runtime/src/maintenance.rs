@@ -126,7 +126,13 @@ pub(crate) async fn run<Store: PartitionStore>(
         // A database that dies without a word answers nothing, not even with an error: the pass
         // ends when the next one is due.
         let pass = maintain(&store, &settings, Timestamp::now().date());
-        match tokio::time::timeout(EVERY, pass).await {
+        // A stop doesn't wait for it: what the pass left open rolls back, as after a crash.
+        let ended = tokio::select! {
+            biased;
+            _ = stop.changed() => break,
+            ended = tokio::time::timeout(EVERY, pass) => ended,
+        };
+        match ended {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::error!(%error, "could not maintain the partitions"),
             Err(_elapsed) => {

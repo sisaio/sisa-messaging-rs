@@ -29,6 +29,7 @@
 //! Both tables are partitioned by time. [`PostgresPartitions`] lets the bus's maintenance worker
 //! create partitions ahead and expire old ones.
 
+mod borrowed;
 mod inbox;
 #[cfg(feature = "migrate")]
 mod migrator;

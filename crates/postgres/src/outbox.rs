@@ -5,8 +5,12 @@ use std::fmt;
 use std::time::Duration;
 
 use sisa_messaging_core::{Envelope, OutboxRecord, OutboxStore, StoreError, Timestamp};
+use sqlx::postgres::PgArguments;
+use sqlx::query::Query;
 use sqlx::types::{Json, JsonValue, Uuid};
 use sqlx::{PgConnection, PgPool, Postgres, QueryBuilder};
+
+use crate::borrowed::Borrowed;
 
 // The attributes that have a column of their own, so `attributes` doesn't repeat them.
 // `specversion` is always `1.0`.
@@ -142,6 +146,13 @@ impl PostgresOutbox {
     pub fn new(pool: PgPool) -> Self {
         Self { pool }
     }
+
+    async fn mark(&self, update: Query<'_, Postgres, PgArguments>) -> Result<(), sqlx::Error> {
+        let mut connection = Borrowed::from(&self.pool).await?;
+        let marked = update.execute(&mut *connection).await;
+        connection.give_back();
+        marked.map(drop)
+    }
 }
 
 // Writes the rows on the caller's connection, so they commit with its transaction, and claims
@@ -186,7 +197,7 @@ impl OutboxStore for PostgresOutbox {
     async fn claim(&self, limit: usize, lease: Duration) -> Result<Vec<OutboxRecord>, StoreError> {
         // `RETURNING` has no order, so the outer query sorts. `to_json` writes the times in
         // RFC 3339, whatever the session's date style, so they read back as a `Timestamp`.
-        let rows: Vec<ClaimedRow> = sqlx::query_as(
+        let claimed = sqlx::query_as::<_, ClaimedRow>(
             "WITH claimed AS (
                  UPDATE outbox_messages
                  SET available_at = now() + $2
@@ -207,10 +218,13 @@ impl OutboxStore for PostgresOutbox {
              FROM claimed ORDER BY id",
         )
         .bind(i64::try_from(limit).unwrap_or(i64::MAX))
-        .bind(lease)
-        .fetch_all(&self.pool)
-        .await
-        .map_err(database("claiming outbox rows"))?;
+        .bind(lease);
+        let mut connection = Borrowed::from(&self.pool)
+            .await
+            .map_err(database("claiming outbox rows"))?;
+        let rows = claimed.fetch_all(&mut *connection).await;
+        connection.give_back();
+        let rows = rows.map_err(database("claiming outbox rows"))?;
 
         let mut records = Vec::with_capacity(rows.len());
         for row in rows {
@@ -220,7 +234,7 @@ impl OutboxStore for PostgresOutbox {
                 // No retry makes the row readable, so it waits for a person, and the other rows
                 // still go out.
                 Err(error) => {
-                    sqlx::query(
+                    let failed = sqlx::query(
                         "UPDATE outbox_messages
                          SET status = 'failed', attempts = attempts + 1, last_error = $3
                          WHERE created_at = $1::timestamptz AND id = $2 AND status = 'pending'
@@ -229,10 +243,10 @@ impl OutboxStore for PostgresOutbox {
                     .bind(written_at)
                     .bind(id)
                     .bind(format!("not a valid envelope: {error}"))
-                    .bind(leased_until)
-                    .execute(&self.pool)
-                    .await
-                    .map_err(database("marking an unreadable outbox row failed"))?;
+                    .bind(leased_until);
+                    self.mark(failed)
+                        .await
+                        .map_err(database("marking an unreadable outbox row failed"))?;
                 }
             }
         }
@@ -252,7 +266,7 @@ impl OutboxStore for PostgresOutbox {
             .iter()
             .map(|record| record.leased_until.to_string())
             .collect();
-        sqlx::query(
+        let mark = sqlx::query(
             "UPDATE outbox_messages SET status = 'dispatched', dispatched_at = now()
              WHERE (created_at, id, available_at) IN (
                  SELECT * FROM unnest($1::text[]::timestamptz[], $2::uuid[],
@@ -261,11 +275,10 @@ impl OutboxStore for PostgresOutbox {
         )
         .bind(created_at)
         .bind(ids)
-        .bind(leased_until)
-        .execute(&self.pool)
-        .await
-        .map_err(database("marking outbox rows dispatched"))?;
-        Ok(())
+        .bind(leased_until);
+        self.mark(mark)
+            .await
+            .map_err(database("marking outbox rows dispatched"))
     }
 
     async fn mark_retry(
@@ -274,7 +287,7 @@ impl OutboxStore for PostgresOutbox {
         error: &str,
         delay: Duration,
     ) -> Result<(), StoreError> {
-        sqlx::query(
+        let mark = sqlx::query(
             "UPDATE outbox_messages
              SET attempts = attempts + 1, last_error = $3, available_at = now() + $4
              WHERE created_at = $1::timestamptz AND id = $2 AND status = 'pending'
@@ -284,16 +297,15 @@ impl OutboxStore for PostgresOutbox {
         .bind(record.envelope.id.as_uuid())
         .bind(error)
         .bind(delay)
-        .bind(record.leased_until.to_string())
-        .execute(&self.pool)
-        .await
-        .map_err(database("putting an outbox row back"))?;
-        Ok(())
+        .bind(record.leased_until.to_string());
+        self.mark(mark)
+            .await
+            .map_err(database("putting an outbox row back"))
     }
 
     async fn mark_failed(&self, record: &OutboxRecord, error: &str) -> Result<(), StoreError> {
         // Due at once, so setting the row back to pending sends it on the next claim.
-        sqlx::query(
+        let mark = sqlx::query(
             "UPDATE outbox_messages
              SET status = 'failed', attempts = attempts + 1, last_error = $3, available_at = now()
              WHERE created_at = $1::timestamptz AND id = $2 AND status = 'pending'
@@ -302,11 +314,10 @@ impl OutboxStore for PostgresOutbox {
         .bind(record.created_at.to_string())
         .bind(record.envelope.id.as_uuid())
         .bind(error)
-        .bind(record.leased_until.to_string())
-        .execute(&self.pool)
-        .await
-        .map_err(database("marking an outbox row failed"))?;
-        Ok(())
+        .bind(record.leased_until.to_string());
+        self.mark(mark)
+            .await
+            .map_err(database("marking an outbox row failed"))
     }
 }
 
