@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use sisa_messaging_core::{OutboxRecord, OutboxStore, TransportPublisher};
+use sisa_messaging_core::{OutboxRecord, OutboxStore, StoreError, TransportPublisher};
 use tokio::sync::watch;
 use tokio::time::Instant;
 
@@ -83,6 +83,22 @@ fn stopping(stop: &watch::Receiver<()>) -> bool {
     stop.has_changed().unwrap_or(true)
 }
 
+// The store's answer, waited for as long as the lease lasts. A database that dies without a word, or
+// whose link is cut, leaves its connections open here: no answer comes, and no error either. The
+// next round takes another connection.
+async fn answer<T>(
+    settings: &DispatchSettings,
+    call: impl Future<Output = Result<T, StoreError>>,
+) -> Result<T, StoreError> {
+    match tokio::time::timeout(settings.lease, call).await {
+        Ok(answer) => answer,
+        Err(elapsed) => Err(StoreError::Database {
+            context: "the database didn't answer",
+            source: Box::new(elapsed),
+        }),
+    }
+}
+
 // After a failed publish: back with a later due time, or failed after the last attempt.
 async fn put_back<Store: OutboxStore>(
     store: &Store,
@@ -95,7 +111,7 @@ async fn put_back<Store: OutboxStore>(
     let id = record.envelope.id;
     let marked = if settings.retry.is_last(attempt) {
         tracing::error!(%id, attempt, timed_out, error, "last outbox attempt was not confirmed");
-        store.mark_failed(record, error).await
+        answer(settings, store.mark_failed(record, error)).await
     } else {
         tracing::warn!(%id, attempt, timed_out, error, "outbox attempt was not confirmed");
         // A timeout has already waited out the lease. Another delay would put the
@@ -105,7 +121,7 @@ async fn put_back<Store: OutboxStore>(
         } else {
             settings.retry.delay(attempt)
         };
-        store.mark_retry(record, error, delay).await
+        answer(settings, store.mark_retry(record, error, delay)).await
     };
     if let Err(mark_error) = marked {
         tracing::warn!(%id, error = %mark_error, "could not mark an outbox row; it comes back after its lease");
@@ -126,7 +142,8 @@ where
 {
     // Measured from before the claim, so the lease runs out here no later than in the database.
     let claimed_at = Instant::now();
-    let records = match store.claim(settings.batch_size, settings.lease).await {
+    let claim = store.claim(settings.batch_size, settings.lease);
+    let records = match answer(settings, claim).await {
         Ok(records) => records,
         Err(error) => {
             tracing::warn!(%error, "could not claim outbox rows");
@@ -167,7 +184,7 @@ where
     }
 
     if !published.is_empty()
-        && let Err(error) = store.mark_dispatched(&published).await
+        && let Err(error) = answer(settings, store.mark_dispatched(&published)).await
     {
         tracing::warn!(%error, rows = published.len(), "could not mark outbox rows dispatched; they are published again after their lease");
     }
@@ -206,6 +223,7 @@ mod tests {
         StoreError, Timestamp, TransportError, TransportPublisher,
     };
     use tokio::sync::watch;
+    use tokio::time::Instant;
 
     use super::{DispatchSettings, round};
 
@@ -294,5 +312,66 @@ mod tests {
 
         assert!(store.0.lock().unwrap().is_empty());
         assert_eq!(*transport.sent.lock().unwrap(), [first, first, second]);
+    }
+
+    // A database that takes every question and answers none, once it has given its rows.
+    struct Silent(Vec<OutboxRecord>);
+
+    impl OutboxStore for Silent {
+        type Connection = ();
+
+        async fn insert(&self, _: &mut (), _: &[Envelope]) -> Result<(), StoreError> {
+            unreachable!()
+        }
+
+        async fn claim(&self, _: usize, _: Duration) -> Result<Vec<OutboxRecord>, StoreError> {
+            if self.0.is_empty() {
+                std::future::pending::<()>().await;
+            }
+            Ok(self.0.clone())
+        }
+
+        async fn mark_retry(
+            &self,
+            _: &OutboxRecord,
+            _: &str,
+            _: Duration,
+        ) -> Result<(), StoreError> {
+            std::future::pending().await
+        }
+
+        async fn mark_failed(&self, _: &OutboxRecord, _: &str) -> Result<(), StoreError> {
+            std::future::pending().await
+        }
+
+        async fn mark_dispatched(&self, _: &[OutboxRecord]) -> Result<(), StoreError> {
+            std::future::pending().await
+        }
+    }
+
+    // Each step waits for the lease at most: the claim, a stalled publish, and each mark.
+    #[tokio::test(start_paused = true)]
+    async fn a_round_ends_when_the_database_never_answers() {
+        let settings = DispatchSettings::default();
+        let (_stop, receiver) = watch::channel(());
+        let transport = Stalled {
+            first: MessageId::new(),
+            sent: Mutex::default(),
+        };
+        let started = Instant::now();
+
+        round(&Silent(Vec::new()), &transport, &settings, &receiver).await;
+        assert_eq!(started.elapsed(), settings.lease);
+
+        round(&Silent(vec![row()]), &transport, &settings, &receiver).await;
+        assert_eq!(started.elapsed(), settings.lease * 2);
+
+        let stalled = row();
+        let broker = Stalled {
+            first: stalled.envelope.id,
+            sent: Mutex::default(),
+        };
+        round(&Silent(vec![stalled]), &broker, &settings, &receiver).await;
+        assert_eq!(started.elapsed(), settings.lease * 4);
     }
 }

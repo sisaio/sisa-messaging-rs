@@ -15,6 +15,8 @@ const AN_HOUR: Duration = Duration::from_secs(3600);
 #[derive(Debug, Default)]
 struct State {
     held_elsewhere: bool,
+    // The database took the question and never answers.
+    silent: bool,
     locks: usize,
     ensured: Vec<(PartitionInterval, Date, u32)>,
     asked_older_than: Vec<Date>,
@@ -34,9 +36,15 @@ impl Store {
 // Records each call instead of running DDL.
 impl PartitionStore for Store {
     async fn try_lock(&self) -> Result<Option<PartitionLock>, StoreError> {
-        let mut state = self.state();
-        state.locks += 1;
-        Ok((!state.held_elsewhere).then(|| PartitionLock::new(())))
+        let (silent, held_elsewhere) = {
+            let mut state = self.state();
+            state.locks += 1;
+            (state.silent, state.held_elsewhere)
+        };
+        if silent {
+            std::future::pending::<()>().await;
+        }
+        Ok((!held_elsewhere).then(|| PartitionLock::new(())))
     }
 
     async fn ensure_partitions(
@@ -109,6 +117,19 @@ async fn skips_while_another_instance_holds_the_lock() {
     bus.shutdown().await;
 
     assert!(store.state().ensured.is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn runs_again_after_a_database_that_never_answered() {
+    let store = Store::default();
+    store.state().silent = true;
+    let bus = maintained(&store, PartitionSettings::default()).await;
+
+    eventually("the lock to be tried", async || store.state().locks == 1).await;
+    store.state().silent = false;
+    tokio::time::sleep(2 * AN_HOUR).await;
+    eventually("the next run", async || store.state().ensured.len() == 1).await;
+    bus.shutdown().await;
 }
 
 #[tokio::test(start_paused = true)]
