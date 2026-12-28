@@ -123,8 +123,15 @@ pub(crate) async fn run<Store: PartitionStore>(
     mut stop: watch::Receiver<()>,
 ) {
     loop {
-        if let Err(error) = maintain(&store, &settings, Timestamp::now().date()).await {
-            tracing::error!(%error, "could not maintain the partitions");
+        // A database that dies without a word answers nothing, not even with an error: the pass
+        // ends when the next one is due.
+        let pass = maintain(&store, &settings, Timestamp::now().date());
+        match tokio::time::timeout(EVERY, pass).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::error!(%error, "could not maintain the partitions"),
+            Err(_elapsed) => {
+                tracing::error!("the database didn't answer; the partitions are not maintained");
+            }
         }
         tokio::select! {
             biased;

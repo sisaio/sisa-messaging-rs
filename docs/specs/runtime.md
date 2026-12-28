@@ -125,6 +125,10 @@ row published twice (a crash between the publish and the mark) reaches the broke
 id: JetStream drops it inside its duplicate window, Iggy and Redis keep both, and an inbox drops it after. A row that doesn't
 read back as an envelope is marked `failed` by the claim, so it can't hold up the others.
 
+The claim and each mark also wait for the lease at most, and a run of the partition maintenance
+below for an hour. A database that dies without a word, or whose link is cut, answers neither with
+rows nor with an error, and the next round asks it on another connection.
+
 `DispatchSettings` sets the poll interval (1 second), the batch size (100), the lease (30
 seconds) and the retry policy (10 attempts, 1 second apart at first, at most a minute apart). A
 round that published a full batch is followed by the next at once.
