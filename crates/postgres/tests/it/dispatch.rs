@@ -19,6 +19,7 @@ use sisa_messaging_runtime::{
 };
 use sisa_messaging_testing::{Iggy, Nats, Postgres, Redis, eventually};
 use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
 use sqlx::types::Uuid;
 
 use crate::migrate::migrated;
@@ -136,6 +137,35 @@ async fn a_claim_takes_due_rows_in_id_order_and_holds_them_for_the_lease() {
     assert_eq!(claimed, ids);
     assert!(third.is_empty(), "every row is leased");
     assert!(all_have_status(&pool, "pending").await);
+}
+
+#[tokio::test]
+async fn a_claim_given_up_frees_its_place_in_the_pool() {
+    let postgres = Postgres::start().await;
+    let pool = migrated(&postgres).await;
+    // Nothing answers a claim while another session holds the table.
+    let mut elsewhere = pool.begin().await.unwrap();
+    sqlx::query("LOCK TABLE outbox_messages")
+        .execute(&mut *elsewhere)
+        .await
+        .unwrap();
+    let small = PgPoolOptions::new()
+        .max_connections(1)
+        .connect_with((*pool.connect_options()).clone())
+        .await
+        .unwrap();
+    let store = PostgresOutbox::new(small.clone());
+
+    let claim = store.claim(10, Duration::from_secs(60));
+    tokio::time::timeout(Duration::from_millis(200), claim)
+        .await
+        .unwrap_err();
+
+    let next = tokio::time::timeout(Duration::from_secs(10), small.acquire()).await;
+    assert!(
+        next.is_ok_and(|connection| connection.is_ok()),
+        "the claim still holds the pool's only place"
+    );
 }
 
 #[tokio::test]

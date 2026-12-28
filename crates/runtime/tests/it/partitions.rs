@@ -133,6 +133,18 @@ async fn runs_again_after_a_database_that_never_answered() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_shutdown_doesnt_wait_for_a_database_that_never_answers() {
+    let store = Store::default();
+    store.state().silent = true;
+    let bus = maintained(&store, PartitionSettings::default()).await;
+    eventually("the lock to be tried", async || store.state().locks == 1).await;
+
+    let asked = tokio::time::Instant::now();
+    bus.shutdown().await;
+    assert!(asked.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test(start_paused = true)]
 async fn keeps_every_partition_without_a_retention() {
     let store = Store::default();
     store.state().old.push(old("old", 0, 0));

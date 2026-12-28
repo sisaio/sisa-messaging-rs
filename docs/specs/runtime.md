@@ -127,7 +127,9 @@ read back as an envelope is marked `failed` by the claim, so it can't hold up th
 
 The claim and each mark also wait for the lease at most, and a run of the partition maintenance
 below for an hour. A database that dies without a word, or whose link is cut, answers neither with
-rows nor with an error, and the next round asks it on another connection.
+rows nor with an error. The connection of a call given up is closed, not returned to the pool, and
+the next round asks on another one. A shutdown doesn't wait for the maintenance: what it left open
+rolls back, and the next run does it again.
 
 `DispatchSettings` sets the poll interval (1 second), the batch size (100), the lease (30
 seconds) and the retry policy (10 attempts, 1 second apart at first, at most a minute apart). A
