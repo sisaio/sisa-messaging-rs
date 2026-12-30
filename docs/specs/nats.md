@@ -18,7 +18,8 @@ Main types: `NatsTransport`, `NatsSettings` and `NatsDelivery`. The transport im
 | Step | What the transport does |
 | --- | --- |
 | Publish | Publishes to `{prefix}.{message type}` and waits for the JetStream acknowledgement |
-| Endpoint | A durable pull consumer |
+| Connect | To the servers of `NatsSettings::url`, logged in with the user and password, or the token, of the first URL in the list that has one |
+| Endpoint | A durable pull consumer, which gives one message each time the endpoint asks: a message's ack wait starts when the server sends it, so none waits in the client's buffer |
 | Fan-out | One consumer per endpoint on the stream |
 | Ack | `ack` |
 | Retry later | `nak` with a delay |

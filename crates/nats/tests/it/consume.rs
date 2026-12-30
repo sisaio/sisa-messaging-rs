@@ -214,6 +214,32 @@ async fn an_unsettled_message_comes_again_after_the_ack_wait() {
     assert_eq!(delivery.attempt(), 2);
 }
 
+// An endpoint handles one message at a time, so a message must not wait in the client's buffer
+// while its ack wait runs: it would come again though no handler ever saw it.
+#[tokio::test]
+async fn a_message_behind_a_slow_one_is_delivered_once() {
+    let nats = Nats::start().await;
+    let mut settings = settings(&nats);
+    settings.ack_wait = Duration::from_secs(1);
+    let transport = NatsTransport::connect(settings).await.unwrap();
+    let mut deliveries = transport.subscribe(&billing()).await.unwrap();
+    let envelopes = [envelope(), envelope(), envelope(), envelope()];
+
+    for envelope in &envelopes {
+        transport.publish(envelope).await.unwrap();
+    }
+
+    for envelope in &envelopes {
+        let delivery = next(&mut deliveries).await;
+        assert_eq!(delivery.envelope().id, envelope.id);
+        assert_eq!(delivery.attempt(), 1);
+        tokio::time::sleep(Duration::from_millis(600)).await;
+        delivery.ack().await.unwrap();
+    }
+
+    assert_quiet(&transport, &mut deliveries).await;
+}
+
 #[tokio::test]
 async fn consumption_resumes_after_the_server_restarts() {
     let nats = Nats::start_restartable().await;

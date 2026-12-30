@@ -19,6 +19,31 @@ async fn connect_creates_the_stream_on_the_prefix() {
 }
 
 #[tokio::test]
+async fn connect_logs_in_as_the_user_of_the_url() {
+    let nats = Nats::start_with_login("billing", "p@ss word").await;
+    let mut settings = settings(&nats);
+    let url = settings.url.clone();
+    assert!(NatsTransport::connect(settings.clone()).await.is_err());
+
+    settings.url = url.replace("://", "://billing:p%40ss%20word@");
+    let transport = NatsTransport::connect(settings).await.unwrap();
+
+    transport.publish(&envelope()).await.unwrap();
+}
+
+#[tokio::test]
+async fn connect_takes_a_list_of_servers() {
+    let nats = Nats::start().await;
+    let mut settings = settings(&nats);
+    // Nothing listens on the first one's port.
+    settings.url = format!("nats://127.0.0.1:1, {}", settings.url);
+
+    let transport = NatsTransport::connect(settings).await.unwrap();
+
+    transport.publish(&envelope()).await.unwrap();
+}
+
+#[tokio::test]
 async fn connect_updates_an_existing_stream() {
     let nats = Nats::start().await;
     NatsTransport::connect(settings(&nats)).await.unwrap();
