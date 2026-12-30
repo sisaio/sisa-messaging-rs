@@ -27,8 +27,8 @@ const CLAIM_BATCH: usize = 100;
 /// one behind.
 const IDLE_CONSUMER: Duration = Duration::from_secs(60 * 60);
 
-/// How many looks for entries to take over come between two clean-ups: idle consumers, and
-/// streams no publish has trimmed.
+/// How many looks for entries to take over come between two clean-ups: idle consumers, streams
+/// no publish has trimmed, and handled entries.
 const LOOKS_PER_CLEAN_UP: u32 = 60;
 
 /// Claims an entry again, with no minimum idle time, only while this consumer still owns it, so
@@ -52,6 +52,49 @@ if #redis.call('XPENDING', KEYS[1], ARGV[1], '-', '+', 1, ARGV[2]) > 0 then
   return 0
 end
 return redis.call('XGROUP', 'DELCONSUMER', KEYS[1], ARGV[1], ARGV[2])
+";
+
+/// Drops the entries every group of a stream has read and acked: those before the oldest one a
+/// group holds unacked, and before the last one it read, which comes first in a group rewound
+/// with `XGROUP SETID`. In one script, so no group can appear or read in between. That last entry
+/// stays, which spares computing the id after it. Ids are compared as text, since a Lua number
+/// can't hold every 64-bit part. KEYS[1] is the stream.
+const TRIM_HANDLED: &str = r"
+local function before(a, b)
+  local a_time, a_seq = string.match(a, '^(%d+)-(%d+)$')
+  local b_time, b_seq = string.match(b, '^(%d+)-(%d+)$')
+  if a_time == b_time then
+    a_time, b_time = a_seq, b_seq
+  end
+  if #a_time ~= #b_time then
+    return #a_time < #b_time
+  end
+  return a_time < b_time
+end
+if redis.call('EXISTS', KEYS[1]) == 0 then
+  return 0
+end
+local oldest = nil
+for _, info in ipairs(redis.call('XINFO', 'GROUPS', KEYS[1])) do
+  local group = {}
+  for i = 1, #info, 2 do
+    group[info[i]] = info[i + 1]
+  end
+  local id = group['last-delivered-id']
+  if group['pending'] > 0 then
+    local held = redis.call('XPENDING', KEYS[1], group['name'])[2]
+    if before(held, id) then
+      id = held
+    end
+  end
+  if oldest == nil or before(id, oldest) then
+    oldest = id
+  end
+end
+if oldest == nil then
+  return 0
+end
+return redis.call('XTRIM', KEYS[1], 'MINID', oldest)
 ";
 
 // The Kafka binding's header for the content type.
@@ -426,6 +469,7 @@ impl Group {
         if reading.looks.is_multiple_of(LOOKS_PER_CLEAN_UP) {
             self.remove_idle_consumers().await;
             self.trim_streams().await;
+            self.trim_handled().await;
         }
         let (due, full) = self.look_for_due().await?;
         reading.due = due;
@@ -519,6 +563,25 @@ impl Group {
                 .await
             {
                 tracing::warn!(endpoint = self.name, %error, "could not trim a Redis stream");
+            }
+        }
+    }
+
+    /// With `trim_handled`, drops the entries every endpoint of a stream has handled. A failure
+    /// only leaves them for the next time.
+    async fn trim_handled(&self) {
+        if !self.transport.settings().trim_handled {
+            return;
+        }
+        for stream in &self.streams {
+            let mut trim = redis::cmd("EVAL");
+            trim.arg(TRIM_HANDLED).arg(1).arg(stream);
+            if let Err(error) = self
+                .transport
+                .query::<u64>("trimming the handled Redis entries", &trim)
+                .await
+            {
+                tracing::warn!(endpoint = self.name, %error, "could not trim the handled entries of a Redis stream");
             }
         }
     }
