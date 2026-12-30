@@ -6,10 +6,10 @@ description: Prepares a release of the sisa-messaging crates (versions, changelo
 # Release
 
 [release.yml](../../../.github/workflows/release.yml) opens the release PR with release-plz
-([release-plz.toml](../../../release-plz.toml)) and does the rest in its own jobs. The seven
-library crates (`sisa-messaging-core`, `-runtime`, `-nats`, `-iggy`, `-redis`, `-postgres` and
-`sisa-messaging`) share one version, one changelog at the root and one `v<version>` tag. `sisa-messaging-testing`
-and the examples are never published.
+([release-plz.toml](../../../release-plz.toml)) and does the rest in its own jobs. The library
+crates share one version, one changelog at the root and one `v<version>` tag. The crates marked
+`publish = false`, such as the test helpers and the examples, are never published;
+`.github/scripts/published-crates.sh` prints the ones that are.
 
 - Releases are cut by hand, so each one batches several changes. The maintainer opens the release
   PR by running the release workflow from the Actions tab (`gh workflow run release.yml`). It
@@ -18,18 +18,17 @@ and the examples are never published.
 - Nothing updates the release PR on its own. Running the workflow again brings it up to date
   with `main`: release-plz rewrites a PR that holds only bot commits, and closes one with
   anybody else's commit and opens a new one. Either way, edits are gone.
-- The release PR bumps the versions, runs cargo-semver-checks
-  against the last published version, and adds a changelog section. release-plz opens it when
-  any file a crate packages changed (`cargo package --list`), README included, so a PR whose
-  commits are all `docs`, `ci` and the like has a version bump and no changelog entries: write
-  its section by hand, or the GitHub release has no notes.
+- The release PR bumps the versions, runs cargo-semver-checks against the last published version,
+  and adds a changelog section. release-plz opens it when any file a crate packages changed
+  (`cargo package --list`), README included, so a PR whose commits are all `docs`, `ci` and the
+  like has a version bump and no changelog entries: write its section by hand. Without a
+  `## [<version>]` section, merging it releases nothing.
 - Merging the release PR changes the version in `Cargo.toml` or the changelog on `main`, which
   starts the release workflow: it tags `v<version>` and creates the GitHub release as a draft
-  from the changelog section. A version without a `## [<version>]` section in the changelog is
-  not tagged. The publish job then waits for the CI run on that commit to pass and for the
-  maintainer to approve the `release` environment. Once approved, it publishes the crates to
-  crates.io, and the draft is published. Releases are immutable once published, so nothing may
-  change one after that.
+  from the changelog section. The publish job then waits for the CI run on that commit to pass and
+  for the maintainer to approve the `release` environment. Once approved, it publishes the crates
+  to crates.io, and then the release. Releases are immutable once published, so nothing may change
+  one after that.
 - A merged issue is closed while its milestone is still open: the milestone stays open until the
   release is published. The maintainer then closes it by marking it `state: closed` in
   [.github/milestones.yml](../../../.github/milestones.yml).
@@ -48,40 +47,25 @@ or merges it, approves, publishes, or pushes a tag.
 - [ ] Push the changelog edit to the release PR's branch, then tell the maintainer it is ready,
       with the version and a one-line summary.
 
-## The first release
-
-0.1.0 is the version in `Cargo.toml` already and none of the crates is on crates.io, so the first
-release PR keeps the version and only adds the changelog section, with every commit since the
-start, and cargo-semver-checks has no baseline to check against.
-
-- [ ] Replace that section with a summary of what 0.1.0 ships, for users: the bus with endpoints,
-      retries and an error destination; the NATS JetStream transport; the PostgreSQL outbox,
-      dispatcher, inbox and partition maintenance with the SQL migrations; the JSON codec.
-- [ ] The first publish of each crate needs the `CARGO_REGISTRY_TOKEN` secret: a crate that isn't
-      on crates.io can't have a trusted publisher yet
-      ([.github/scripts/README.md](../../../.github/scripts/README.md#releases)).
-
 ## Pre-releases
 
-A pre-release lets a pilot depend on the next version before it is stable: `0.2.0-rc.1`,
-`0.2.0-rc.2` and so on, then `0.2.0`, each tagged `v<version>`.
+A pre-release lets a pilot depend on the next version before it is stable: `0.4.0-rc.1`,
+`0.4.0-rc.2` and so on, then `0.4.0`, each tagged `v<version>`.
 
-- The maintainer cuts the first rc with `gh workflow run release.yml -f version=0.2.0-rc.1`.
+- The maintainer cuts the first rc with `gh workflow run release.yml -f version=0.4.0-rc.1`.
   release-plz opens the release PR with its own pick, and the next step sets the version with
   `release-plz set-version`, which renames the changelog section release-plz wrote; the PR's
   title and body follow.
 - Merging releases it like any version. The GitHub release is marked Pre-release, so it is never
-  Latest. On crates.io, `cargo add` and
-  requirements such as `"0.2"` skip it: users opt in with `sisa-messaging = "0.2.0-rc.1"`, which
-  `cargo update` later moves to the next rc and to `0.2.0`.
-- The next rc needs no input: from a published `0.2.0-rc.1`, release-plz picks `0.2.0-rc.2`
+  Latest. On crates.io, `cargo add` and requirements such as `"0.4"` skip it: users opt in with
+  `sisa-messaging = "0.4.0-rc.1"`, which `cargo update` later moves to the next rc and to `0.4.0`.
+- The next rc needs no input: from a published `0.4.0-rc.1`, release-plz picks `0.4.0-rc.2`
   whatever the commits are.
-- The final needs it too: `-f version=0.2.0`. release-plz lists only
-  the commits since the last rc, so write one section for the whole cycle: merge the rc sections
-  into the final's, each entry once, link it from the last stable tag, and delete the rc
-  sections. Each rc's GitHub pre-release keeps its notes. When nothing in the crates changed
-  since the last rc, release-plz opens no PR: open a normal PR with the version and that
-  section, titled `chore: release v0.2.0`.
+- The final needs it too: `-f version=0.4.0`. release-plz lists only the commits since the last
+  rc, so write one section for the whole cycle: merge the rc sections into the final's, each entry
+  once, link it from the last stable tag, and delete the rc sections. Each rc's GitHub pre-release
+  keeps its notes. When nothing in the crates changed since the last rc, release-plz opens no PR:
+  open a normal PR with the version and that section, titled `chore: release v0.4.0`.
 - The milestone stays open until the final is published.
 
 ## Gotchas
@@ -102,8 +86,10 @@ A pre-release lets a pilot depend on the next version before it is stable: `0.2.
   waits out a `429 Too Many Requests` and publishes again, for up to an hour in all, so the first
   release of more than 5 new crates takes 10 minutes more for each crate past the fifth. If it
   runs out of time, re-run the failed jobs once the time in the error has passed.
-- The first release PR lists every commit since the start. Replace it with the summary in
-  [CHANGELOG.md](../../../CHANGELOG.md).
+- A repository's first release PR lists every commit since the start: replace the list with a
+  summary of what the release has. A crate's first publish needs the `CARGO_REGISTRY_TOKEN`
+  secret: a crate that isn't on crates.io can't have a trusted publisher yet
+  ([.github/scripts/README.md](../../../.github/scripts/README.md#releases)).
 
 ## When the workflow fails
 

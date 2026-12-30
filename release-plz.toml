@@ -1,7 +1,9 @@
 # release-plz opens and updates the release PR: the maintainer opens it by running the release
-# workflow, and running it again brings the PR up to date with main. Tagging, the GitHub release and publishing
-# are release.yml's own jobs, not release-plz's. The library crates share one version and one
-# changelog at the root, carried by `sisa-messaging-core`.
+# workflow, and running it again brings the PR up to date with main. Tagging, the GitHub release
+# and publishing are release.yml's own jobs, not release-plz's. The library crates share one
+# version and one changelog at the root, carried by `sisa-messaging-core`.
+#
+# The same file in every sisaio crate repository, except for the list of its crates.
 [workspace]
 changelog_update = false
 pr_labels = ["release"]
@@ -25,4 +27,7 @@ changelog_update = true
 changelog_path = "./CHANGELOG.md"
 # The tag release.yml makes, which the changelog's compare links point at.
 git_tag_name = "v{{ version }}"
+# The other published crates.
+# own: crates
 changelog_include = ["sisa-messaging", "sisa-messaging-runtime", "sisa-messaging-nats", "sisa-messaging-iggy", "sisa-messaging-redis", "sisa-messaging-postgres"]
+# end own

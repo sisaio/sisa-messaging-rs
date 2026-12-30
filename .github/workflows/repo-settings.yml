@@ -1,6 +1,6 @@
 # Syncs the labels and milestones with .github/labels.yml and .github/milestones.yml, on each push
 # to main that changes them and when run by hand. The built-in token can write both, so no secret
-# is needed. The rulesets and the merge settings need an admin: .github/scripts/README.md.
+# is needed.
 #
 # The same file in every sisaio repository.
 name: Repo Settings

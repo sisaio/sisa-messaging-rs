@@ -22,16 +22,16 @@ word; propose them instead.
       to a private advisory.
 - [ ] **Duplicate.** Search open and closed issues. If one covers it, propose
       `gh issue close <n> --duplicate-of <m>`.
-- [ ] **Bug.** Check for the crate, version, server and a reproduction; ask for what is missing
-      in one comment and add `needs-info`. Otherwise reproduce it with a failing test and report
-      whether it reproduces and where the cause is (`file:line`).
+- [ ] **Bug.** Check for the crate, its version, what it talks to and a reproduction; ask for what
+      is missing in one comment and add `needs-info`. Otherwise reproduce it with a failing test
+      and report whether it reproduces and where the cause is (`file:line`).
 - [ ] **Feature request.** Check the [roadmap](../../../ROADMAP.md) and the
       [decisions](../../../docs/adr/README.md). Link the roadmap line if it is
       planned; propose closing as "not planned" with the decision's reason if it conflicts.
       Otherwise summarize the proposal and its cost.
 - [ ] **Type and labels.** Check the type fits (Bug, Feature or Task; docs work is a Task with
       `type:docs`) and that the `type:` label matches it, and add an `area:` label for every
-      part involved: `gh issue edit <n> --add-label "area:postgres"`. Add `good first issue`
+      part involved: `gh issue edit <n> --add-label "area:core"`. Add `good first issue`
       only to small, well described issues.
 - [ ] **Milestone.** Propose the release that should ship it, for the maintainer to set when
       accepting it, and `priority:high` if it should be done next.

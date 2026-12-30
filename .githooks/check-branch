@@ -11,7 +11,7 @@ branch=$1
 
 case "$branch" in
   # The default branch, and the branches tools name themselves.
-  main | dependabot/* | renovate/* | release-plz-* | claude/*) exit 0 ;;
+  main | dependabot/* | release-plz-* | claude/*) exit 0 ;;
 esac
 
 # <type>/<issue>-<topic>; docs and chore work with no issue may leave the number out.

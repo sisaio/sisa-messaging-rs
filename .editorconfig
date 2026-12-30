@@ -16,5 +16,6 @@ indent_size = 4
 [*.md]
 trim_trailing_whitespace = false
 
-[justfile]
-indent_size = 4
+# make needs a tab before each recipe line.
+[Makefile]
+indent_style = tab
