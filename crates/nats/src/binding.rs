@@ -53,9 +53,20 @@ fn unquote(value: &str) -> Result<String, String> {
 /// When a quoted string isn't closed, a `%` isn't followed by two hex digits, or the decoded
 /// bytes aren't UTF-8.
 pub(crate) fn decode(value: &str) -> Result<String, String> {
-    let unquoted = unquote(value)?;
-    let mut bytes = Vec::with_capacity(unquoted.len());
-    let mut rest = unquoted.as_bytes();
+    percent_decode(&unquote(value)?)
+        .map_err(|problem| format!("the header value {value:?} {problem}"))
+}
+
+/// Percent-decodes a text once.
+///
+/// # Errors
+///
+/// What is wrong with the text, without the text itself: a `%` isn't followed by two hex digits,
+/// or the decoded bytes aren't UTF-8.
+pub(crate) fn percent_decode(text: &str) -> Result<String, &'static str> {
+    let mut bytes = Vec::with_capacity(text.len());
+    let mut rest = text.as_bytes();
+
     while let Some((&byte, after)) = rest.split_first() {
         if byte == b'%' {
             let hex = after
@@ -63,7 +74,7 @@ pub(crate) fn decode(value: &str) -> Result<String, String> {
                 .filter(|hex| hex.iter().all(u8::is_ascii_hexdigit))
                 .and_then(|hex| std::str::from_utf8(hex).ok())
                 .and_then(|hex| u8::from_str_radix(hex, 16).ok())
-                .ok_or_else(|| format!("the header value {value:?} has a bad percent-encoding"))?;
+                .ok_or("has a bad percent-encoding")?;
             bytes.push(hex);
             rest = &after[2..];
         } else {
@@ -71,8 +82,8 @@ pub(crate) fn decode(value: &str) -> Result<String, String> {
             rest = after;
         }
     }
-    String::from_utf8(bytes)
-        .map_err(|_| format!("the header value {value:?} doesn't decode to UTF-8"))
+
+    String::from_utf8(bytes).map_err(|_| "doesn't decode to UTF-8")
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@
 use std::error::Error;
 use std::sync::Arc;
 
-use async_nats::{HeaderMap, HeaderValue, jetstream};
+use async_nats::{ConnectOptions, HeaderMap, HeaderValue, ServerAddr, jetstream};
 use bytes::Bytes;
 use sisa_messaging_core::{Envelope, MessageType, TransportError, TransportPublisher};
 
@@ -34,10 +34,18 @@ impl NatsTransport {
     ///
     /// # Errors
     ///
-    /// [`TransportError::Broker`] when the server can't be reached, or refuses the stream, such
-    /// as for a stream name or prefix it doesn't allow.
+    /// [`TransportError::Broker`] when the URL is invalid, the server can't be reached or refuses
+    /// the login, or it refuses the stream, such as for a stream name or prefix it doesn't allow.
     pub async fn connect(settings: NatsSettings) -> Result<Self, TransportError> {
-        let client = async_nats::connect(settings.url.as_str())
+        let servers: Vec<ServerAddr> = settings
+            .url
+            .split(',')
+            .map(|url| url.trim().parse())
+            .collect::<Result<_, _>>()
+            .map_err(|error| broker("reading the NATS URL", error))?;
+        let options = login(&servers).map_err(|problem| broker("reading the NATS URL", problem))?;
+        let client = options
+            .connect(servers)
             .await
             .map_err(|error| broker("connecting to NATS", error))?;
         let jetstream = jetstream::new(client);
@@ -96,6 +104,28 @@ impl NatsTransport {
             .map_err(|error| broker("waiting for the JetStream acknowledgement", error))?;
         Ok(())
     }
+}
+
+/// The client's options with the login of the first server whose URL has one. The client itself
+/// leaves out what a URL holds before its `@`.
+fn login(servers: &[ServerAddr]) -> Result<ConnectOptions, String> {
+    let options = ConnectOptions::new();
+    let Some((server, user)) = servers
+        .iter()
+        .find_map(|server| Some((server, server.username()?)))
+    else {
+        return Ok(options);
+    };
+
+    // The problem doesn't name the login, which mustn't reach a log.
+    let decoded = |text| {
+        binding::percent_decode(text).map_err(|problem| format!("the login of the URL {problem}"))
+    };
+
+    Ok(match server.password() {
+        Some(password) => options.user_and_password(decoded(user)?, decoded(password)?),
+        None => options.token(decoded(user)?),
+    })
 }
 
 impl TransportPublisher for NatsTransport {

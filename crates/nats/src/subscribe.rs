@@ -7,13 +7,37 @@ use std::time::Duration;
 use async_nats::HeaderMap;
 use async_nats::jetstream::context::ConsumerInfoErrorKind;
 use async_nats::jetstream::{self, AckKind, consumer};
-use futures_util::StreamExt;
+use futures_util::{StreamExt, stream};
 use sisa_messaging_core::{
     Deliveries, Delivery, EndpointSpec, Envelope, TransportError, TransportSubscriber,
 };
 
 use crate::transport::{CE, MSG_ID, broker, insert};
 use crate::{NatsTransport, binding};
+
+/// How often the server says that a pull is still waiting for a message. After twice as long
+/// without a word from it, the deliveries yield an error.
+const IDLE_HEARTBEAT: Duration = Duration::from_secs(15);
+
+// Pulls one message, waiting until there is one; `None` once the client is closed. The pull ends
+// with it: one kept open pulls again by itself after 35 seconds, though the handler is still busy.
+async fn pull_one(
+    consumer: &consumer::PullConsumer,
+) -> Option<Result<jetstream::Message, TransportError>> {
+    let pulling = consumer
+        .stream()
+        .max_messages_per_batch(1)
+        .heartbeat(IDLE_HEARTBEAT)
+        .messages();
+    let pulled = match pulling.await {
+        Ok(mut messages) => messages
+            .next()
+            .await?
+            .map_err(|error| broker("pulling from JetStream", error)),
+        Err(error) => Err(broker("pulling from JetStream", error)),
+    };
+    Some(pulled)
+}
 
 // An existing durable can also have a wildcard filter installed outside the library.
 fn includes_errors(filter: &str, prefix: &str) -> bool {
@@ -99,10 +123,13 @@ impl TransportSubscriber for NatsTransport {
             .create_consumer(config)
             .await
             .map_err(|error| broker("creating the JetStream consumer", error))?;
-        let messages = consumer
-            .messages()
-            .await
-            .map_err(|error| broker("pulling from JetStream", error))?;
+        // The endpoint handles one message at a time, and the ack wait of a message runs from the
+        // moment the server sends it. So each is pulled only once the endpoint asks for it: more
+        // would wait in the client's buffer, and come again before any handler saw them.
+        let messages = stream::unfold(consumer, async |source| {
+            let message = pull_one(&source).await?;
+            Some((message, source))
+        });
 
         let transport = self.clone();
         let endpoint = endpoint.name.clone();
@@ -112,7 +139,7 @@ impl TransportSubscriber for NatsTransport {
             async move {
                 let message = match message {
                     Ok(message) => message,
-                    Err(error) => return Some(Err(broker("pulling from JetStream", error))),
+                    Err(error) => return Some(Err(error)),
                 };
                 match NatsDelivery::read(&message) {
                     Ok((envelope, attempt)) => Some(Ok(NatsDelivery {
