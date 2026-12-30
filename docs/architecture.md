@@ -1,8 +1,7 @@
 # Architecture
 
-How the crates fit together, as 0.1.0 ships them: the goals, the crate map, what each mode
-promises, and the rules that hold the design together. What each crate does is in its
-[spec](specs/README.md); what goes over the wire and into the tables is in [Formats](formats.md);
+How the crates fit together: the goals, the crate map, what each mode promises, and the rules that
+hold the design together. What each crate does is in its [spec](specs/README.md); what goes over the wire and into the tables is in [Formats](formats.md);
 [Flows](flows.md) draws each step; and the [decisions](adr/README.md) say why it is this way. The
 words used everywhere are in the [docs index](README.md#words-used-everywhere).
 

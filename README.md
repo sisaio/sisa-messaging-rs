@@ -2,17 +2,19 @@
 
 [![CI](https://github.com/sisaio/sisa-messaging-rs/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sisaio/sisa-messaging-rs/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/sisaio/sisa-messaging-rs/badge)](https://scorecard.dev/viewer/?uri=github.com/sisaio/sisa-messaging-rs)
+[![codecov](https://codecov.io/gh/sisaio/sisa-messaging-rs/graph/badge.svg)](https://codecov.io/gh/sisaio/sisa-messaging-rs)
 [![crates.io](https://img.shields.io/crates/v/sisa-messaging.svg)](https://crates.io/crates/sisa-messaging)
 [![docs.rs](https://img.shields.io/docsrs/sisa-messaging)](https://docs.rs/sisa-messaging)
-[![MSRV](https://img.shields.io/badge/MSRV-1.95-blue)](https://github.com/sisaio/sisa-messaging-rs/blob/main/Cargo.toml)
+[![MSRV](https://img.shields.io/crates/msrv/sisa-messaging)](https://github.com/sisaio/sisa-messaging-rs/blob/main/Cargo.toml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/sisaio/sisa-messaging-rs/blob/main/LICENSE)
 
+<!-- own: readme -->
 Messaging for Rust services: publish and consume over the transport you pick, with an optional
 transactional outbox and inbox in your own database.
 
 ## What you pick
 
-| Part | 0.1.0 | Later |
+| Part | Now | Later |
 | --- | --- | --- |
 | Transport | NATS JetStream; Redis Streams, on Redis, Valkey or Dragonfly; Apache Iggy (experimental) | Kafka, Redpanda, WarpStream, RabbitMQ, LavinMQ |
 | Persistence | PostgreSQL on sqlx | MySQL, SQL Server |
@@ -130,16 +132,16 @@ billing: invoiced order 1 for Ada (4200 cents), message 01a1a97f-3ef5-7079-80e3-
 
 `NATS_URL` and `DATABASE_URL` point it elsewhere; the database URL's `search_path` must name the
 `messaging` schema and the application's.
+<!-- end own -->
 
 ## More
 
-- [Docs](https://github.com/sisaio/sisa-messaging-rs/blob/main/docs/README.md): the architecture,
-  each crate's spec, the formats other languages share, the flows and the decisions.
+- [Docs](https://github.com/sisaio/sisa-messaging-rs/blob/main/docs/README.md): how the crates fit and what
+  they guarantee, each crate's spec, and the decisions.
 - [Roadmap](https://github.com/sisaio/sisa-messaging-rs/blob/main/ROADMAP.md) and
   [changelog](https://github.com/sisaio/sisa-messaging-rs/blob/main/CHANGELOG.md).
-- [Contributing](https://github.com/sisaio/sisa-messaging-rs/blob/main/CONTRIBUTING.md): building,
-  testing and conventions.
-- [Security](https://github.com/sisaio/sisa-messaging-rs/blob/main/SECURITY.md): reporting a
-  vulnerability.
+- [Contributing](https://github.com/sisaio/sisa-messaging-rs/blob/main/CONTRIBUTING.md): building, testing
+  and conventions.
+- [Security](https://github.com/sisaio/sisa-messaging-rs/blob/main/SECURITY.md): reporting a vulnerability.
 
-Rust 1.95 or newer. MIT licensed.
+MIT licensed.

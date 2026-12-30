@@ -32,7 +32,7 @@ message whose `ce-` or `ce_` headers or fields don't make an envelope, such as o
 endpoint's error destination as it came, with `errorendpoint`, `errortype` and `errormessage`, and
 isn't handled.
 
-In 0.1.0 the publishers set neither `subject`, `dataschema` nor `partitionkey`, and a message
+The publishers set neither `subject`, `dataschema` nor `partitionkey`, and a message
 published outside a handler has no `correlationid`; envelopes from other producers keep the ones
 they carry, through the outbox and the inbox too.
 
