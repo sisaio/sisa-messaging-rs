@@ -2,7 +2,7 @@
 
 Short records of significant decisions: why, not only what. The rules:
 
-1. Copy [0000-template.md](0000-template.md) to the next number, such as `0009-short-title.md`.
+1. Copy [0000-template.md](0000-template.md) to the next number, such as `0042-short-title.md`.
 2. Open it as **Proposed** in the PR that needs it. It becomes **Accepted** when the PR merges.
 3. Never rewrite an accepted ADR. Write a new one and mark the old one **Superseded by
    ADR-XXXX**.
@@ -11,6 +11,7 @@ Short records of significant decisions: why, not only what. The rules:
 
 Don't re-propose an accepted decision without new evidence.
 
+<!-- own: records -->
 | # | Decision | Status |
 | --- | --- | --- |
 | [0001](0001-cloudevents-envelope.md) | CloudEvents 1.0 in binary mode is the envelope; ids are UUID version 7; the routing name is the CloudEvents `type` | Accepted |
@@ -25,3 +26,4 @@ Don't re-propose an accepted decision without new evidence.
 | [0010](0010-migrations-also-ship-as-a-rust-migrator.md) | The migrations move into `crates/postgres/migrations`, and an opt-in `migrate` feature ships them as a sqlx `Migrator` (`migrator()`) with the same checksums | Proposed |
 | [0011](0011-no-check-on-the-outbox-status.md) | The outbox's `status` has no check constraint; a status the library doesn't know counts as failed | Proposed |
 | [0012](0012-reserve-error-routes.md) | Reserve the first level `_error` on NATS and Iggy | Proposed |
+<!-- end own -->

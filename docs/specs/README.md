@@ -4,6 +4,7 @@ What each crate does, written so it can be built, reviewed and tested against. O
 crate, all with the same sections: purpose, public contract, behaviour, guarantees and limits,
 errors, and formats.
 
+<!-- own: specs -->
 | Crate | Spec | Holds |
 | --- | --- | --- |
 | `sisa-messaging` | [facade.md](facade.md) | The re-exports and the features that pick the parts |
@@ -14,9 +15,10 @@ errors, and formats.
 | `sisa-messaging-redis` | [redis.md](redis.md) | The Redis Streams transport, for Redis, Valkey and Dragonfly |
 | `sisa-messaging-postgres` | [postgres.md](postgres.md) | The PostgreSQL outbox, inbox and partition stores |
 | `sisa-messaging-testing` | [testing.md](testing.md) | The test servers and helpers; not published |
+<!-- end own -->
 
-What spans the crates is one level up: how they fit in [Architecture](../architecture.md), the
-wire format and tables in [Formats](../formats.md), and the steps in [Flows](../flows.md).
+What spans the crates is one level up: how they fit in [Architecture](../architecture.md), and the
+other pages the [docs index](../README.md) lists.
 
 Changing what a crate does: update its page in the same PR. A new crate starts from
 [templates/crate-spec.md](../templates/crate-spec.md). A choice that is hard to reverse gets an
