@@ -1,6 +1,6 @@
 # ADR-0012: Reserve the first level _error on NATS and Iggy
 
-- Status: **Proposed**
+- Status: **Accepted**
 - Date: 2026-12-26
 - Deciders: Sang Au
 
