@@ -1,0 +1,10 @@
+# The advisories deny.toml accepts, for OpenSSF Scorecard, which reads Cargo.lock by itself. Drop an
+# entry together with the one in deny.toml.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "chrono is unmaintained, with no fixed version. It comes through the Iggy client, and through cloudevents-sdk in a test."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0542"
+reason = "humantime is unmaintained, with no fixed version. It comes only through the Iggy client."
