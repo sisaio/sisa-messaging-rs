@@ -94,8 +94,8 @@ The same names and commands on Redis, Valkey and Dragonfly.
 
 | Thing | Name | Example |
 | --- | --- | --- |
-| Stream | `{prefix}:{message type}`, created by the first publish or subscribe. With `RedisSettings::max_age`, each publish trims it with `MINID ~` to the entries younger than that, and each subscribed endpoint's clean-up with an exact `XTRIM MINID` | `sisa:orders.order_placed.v1` |
-| Consumer group | The endpoint name, on the stream of each message type it handles. A new one starts with the first entry the stream holds, so a new endpoint also gets what was published before it, and a stream deleted since gets its group back the same way on the endpoint's next look, after any read or refresh in progress | `billing` |
+| Stream | `{prefix}:{message type}`, created by the first publish or subscribe. With `RedisSettings::max_age`, each publish trims it with `MINID ~` to the entries younger than that, and each subscribed endpoint's clean-up with an exact `XTRIM MINID`. With `RedisSettings::trim_handled`, off by default, the clean-up also trims it to the oldest entry some group hasn't acked | `sisa:orders.order_placed.v1` |
+| Consumer group | The endpoint name, on the stream of each message type it handles. A new one starts with the first entry the stream holds, so a new endpoint also gets what was published before it and not trimmed since, and a stream deleted since gets its group back the same way on the endpoint's next look, after any read or refresh in progress | `billing` |
 | Consumer | One per instance and subscription, named with a UUID version 7. One with nothing pending that hasn't read for an hour is removed by another instance, in a Lua script that checks again that nothing is pending | `019a9b5e-...` |
 | Error stream | `{prefix}:_error:{endpoint}`. With `RedisSettings::max_age`, the endpoint's clean-up trims it like its streams | `sisa:_error:billing` |
 

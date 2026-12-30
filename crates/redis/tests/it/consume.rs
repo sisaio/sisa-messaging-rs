@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use redis::streams::{StreamPendingCountReply, StreamPendingId};
+use redis::streams::{StreamPendingCountReply, StreamPendingId, StreamReadReply};
 use sisa_messaging_core::{
     Deliveries, Delivery, EndpointSpec, MessageType, TransportPublisher, TransportSubscriber,
 };
@@ -727,6 +727,102 @@ async fn streams_that_get_no_more_messages_are_trimmed_by_the_max_age() {
                 .is_empty()
     })
     .await;
+}
+
+// Takes and acks deliveries until it has seen `count` messages: one acked later than the short ack
+// wait comes twice. It asks for none after them, so the endpoint's looks don't wait on a read.
+async fn ack_all(deliveries: &mut Deliveries<RedisDelivery>, count: usize) {
+    let mut seen = HashSet::new();
+    while seen.len() < count {
+        let delivery = next(deliveries).await;
+        seen.insert(delivery.envelope().id);
+        delivery.ack().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn only_what_every_endpoint_has_handled_is_trimmed() {
+    let redis = Redis::start().await;
+    let mut settings = settings(&redis);
+    // Looks every 10 ms, so the clean-up comes every 600 ms.
+    settings.ack_wait = Duration::from_millis(40);
+    settings.trim_handled = true;
+    let transport = RedisTransport::connect(settings).await.unwrap();
+    let stream = "sisa:orders.order_placed.v1";
+    let mut first = transport.subscribe(&billing()).await.unwrap();
+    // A group that hasn't read anything, as of an endpoint that is down.
+    redis::cmd("XGROUP")
+        .arg(&["CREATE", stream, "shipping", "0"])
+        .query_async::<()>(&mut redis.connection().await)
+        .await
+        .unwrap();
+    for _ in 0..5 {
+        transport.publish(&envelope()).await.unwrap();
+    }
+    transport
+        .publish_error("billing", &envelope())
+        .await
+        .unwrap();
+    ack_all(&mut first, 5).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(stored(&redis, stream).await.len(), 5, "shipping reads none");
+
+    // It reads all five, is rewound to read them again, and acks all but the third.
+    let read: StreamReadReply = redis::cmd("XREADGROUP")
+        .arg(&["GROUP", "shipping", "one", "STREAMS", stream, ">"])
+        .query_async(&mut redis.connection().await)
+        .await
+        .unwrap();
+    let ids: Vec<&str> = read.keys[0].ids.iter().map(|id| id.id.as_str()).collect();
+    let ack = async |handled: &[&str]| {
+        redis::cmd("XACK")
+            .arg(stream)
+            .arg("shipping")
+            .arg(handled)
+            .query_async::<()>(&mut redis.connection().await)
+            .await
+            .unwrap();
+    };
+    let set_id = async |id: &str| {
+        redis::cmd("XGROUP")
+            .arg(&["SETID", stream, "shipping", id])
+            .query_async::<()>(&mut redis.connection().await)
+            .await
+            .unwrap();
+    };
+    set_id("0").await;
+    ack(&[ids[0], ids[1], ids[3], ids[4]]).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(stored(&redis, stream).await.len(), 5, "shipping is rewound");
+
+    // It has read them all again, so the third and what follows it stay.
+    set_id(ids[4]).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(stored(&redis, stream).await.len(), 3, "shipping holds one");
+
+    ack(&[ids[2]]).await;
+    eventually("all but the last entry are trimmed", async || {
+        stored(&redis, stream).await.len() == 1
+    })
+    .await;
+    assert_eq!(stored(&redis, "sisa:_error:billing").await.len(), 1);
+}
+
+#[tokio::test]
+async fn handled_entries_stay_by_default() {
+    let redis = Redis::start().await;
+    let mut settings = settings(&redis);
+    settings.ack_wait = Duration::from_millis(40);
+    let transport = RedisTransport::connect(settings).await.unwrap();
+    let mut deliveries = transport.subscribe(&billing()).await.unwrap();
+    for _ in 0..2 {
+        transport.publish(&envelope()).await.unwrap();
+    }
+
+    ack_all(&mut deliveries, 2).await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+
+    assert_eq!(stored(&redis, "sisa:orders.order_placed.v1").await.len(), 2);
 }
 
 // Leave a full backlog with an absent consumer, already idle for the ack wait.

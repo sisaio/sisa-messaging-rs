@@ -46,6 +46,13 @@ pub struct RedisSettings {
     /// stops for longer misses the messages dropped meanwhile, so keep it longer than the longest
     /// outage of a consumer.
     pub max_age: Option<Duration>,
+    /// Whether an endpoint's clean-up also drops the entries every endpoint of the stream has
+    /// handled, however young: `false` by default. A stream then holds its last handled entry
+    /// and what some endpoint hasn't read or acked yet, which stays for `max_age`, and so do the
+    /// error streams. An endpoint added later misses the messages dropped before its first
+    /// subscribe, and the group of an endpoint that is gone for good holds every newer entry
+    /// until it is destroyed with `XGROUP DESTROY` or the entries reach `max_age`.
+    pub trim_handled: bool,
 }
 
 // The defaults each field names.
@@ -57,6 +64,7 @@ impl Default for RedisSettings {
             ack_wait: Duration::from_secs(30),
             connect_timeout: Duration::from_secs(10),
             max_age: None,
+            trim_handled: false,
         }
     }
 }
@@ -71,6 +79,7 @@ impl fmt::Debug for RedisSettings {
             .field("ack_wait", &self.ack_wait)
             .field("connect_timeout", &self.connect_timeout)
             .field("max_age", &self.max_age)
+            .field("trim_handled", &self.trim_handled)
             .finish()
     }
 }

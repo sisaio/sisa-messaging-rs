@@ -30,8 +30,9 @@ pub(crate) const DATA: &str = "data";
 /// the replicas is the server's `appendfsync` and replication, as for anything else stored in it.
 /// Streams don't drop a second publish of one id, so an outbox row published twice reaches the
 /// endpoints twice, and an inbox drops the second. A stream has no limit unless
-/// [`RedisSettings::max_age`] sets one; trimming removes unhandled messages too, whether the
-/// transport does it or someone runs `XTRIM`.
+/// [`RedisSettings::max_age`] sets one; trimming by age removes unhandled messages too, whether
+/// the transport does it or someone runs `XTRIM`. [`RedisSettings::trim_handled`] removes only
+/// what every endpoint has handled.
 #[derive(Clone)]
 pub struct RedisTransport {
     inner: Arc<Inner>,

@@ -72,7 +72,12 @@ publish then drops the entries of its stream older than that, whole nodes of abo
 entries at a time, so a stream keeps a little more than the age. A stream no publish comes to
 again, such as an error stream, is trimmed exactly by each subscribed endpoint's clean-up, every
 60 looks for entries to take over. Keep it longer than the longest
-consumer outage. A retried message goes behind the ones published
+consumer outage. With `RedisSettings::trim_handled`, off by default, that clean-up also drops the entries every
+group of the stream has read and acked, however young, except the last one. A Lua script finds the
+oldest entry a group still needs and trims up to it, so what one endpoint holds or hasn't read
+keeps the entries after it too. An endpoint added later then misses what was dropped, and the group
+of an endpoint that is gone for good keeps entries until `max_age` or an `XGROUP DESTROY`. Error
+streams have no group, so only `max_age` trims them. A retried message goes behind the ones published
 after it, and a handler that runs longer than the ack wait has its message taken over by another
 instance. Garnet isn't supported: it has no consumer groups yet
 ([ADR-0006](../adr/0006-how-each-transport-maps.md)). Redis Cluster and TLS are on the
