@@ -8,7 +8,7 @@
 #   gh auth login
 # REPO is owner/name; by default, the repository of the current folder.
 #
-# The same file in every sisaio repository.
+# The same file in every sisaio repository that has rulesets.
 set -euo pipefail
 
 REPO=${REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}

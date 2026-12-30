@@ -27,7 +27,8 @@ labels:
   - { name: "area:ci", color: "f9d0c4", description: "Workflows, release, hooks and tooling.", was: "ci" }
 
   # --- This repository's own ------------------------------------------------------------------
-  # One area per crate, named like the commit scope.
+  # One area per part, named like the commit scope.
+  # own: areas
   - { name: "area:facade",   color: "fbca04", description: "sisa-messaging: the facade crate, its features and re-exports.", was: "crate: sisa-messaging" }
   - { name: "area:core",     color: "fbca04", description: "sisa-messaging-core: the contracts: envelope, codecs, transport and store traits.", was: "crate: core" }
   - { name: "area:runtime",  color: "fbca04", description: "sisa-messaging-runtime: the bus, receive pipeline, dispatcher and partition maintenance.", was: "crate: runtime" }
@@ -38,6 +39,7 @@ labels:
   - { name: "area:testing",  color: "fbca04", description: "sisa-messaging-testing: the shared test helpers and containers.", was: "crate: testing" }
   # Set by release-plz on the release PR.
   - { name: "release", color: "c5def5", description: "The release PR that release-plz opens." }
+  # end own
 
 # GitHub's default labels, and Dependabot's per-ecosystem ones. Issues close as "duplicate" or
 # "not planned" instead, a question is answered in its issue, and `type:` says the kind.

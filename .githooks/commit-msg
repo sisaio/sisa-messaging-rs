@@ -2,14 +2,19 @@
 # Checks a commit message against CONTRIBUTING.md#commit-messages. Git runs it on each commit once
 # a clone sets `git config core.hooksPath .githooks`; CI runs it on a PR's commits and title.
 #
-# The same file in every sisaio repository, except SCOPES below.
+# The same file in every sisaio repository, except for its scopes.
 set -eu
 
 TYPES='feat|fix|perf|refactor|docs|test|build|ci|chore|revert|security'
-# This repository's scopes: its crates, then the three every repository has.
+# This repository's scopes: its parts, then the three every repository has.
+# own: scopes
 SCOPES='core|runtime|nats|iggy|redis|postgres|testing|facade|deps|docs|release'
+# end own
 
-subject=$(grep -v '^#' "$1" | grep -m 1 . || true)
+# The message as Git keeps it: without its comments, or the diff `git commit -v` puts below a cut.
+file=$1
+message() { sed '/ -\{24\} >8 -\{24\}$/,$d' "$file" | git stripspace --strip-comments; }
+subject=$(message | head -n 1)
 
 fail() {
   printf 'commit-msg: %s\n  %s\nSee CONTRIBUTING.md#commit-messages.\n' "$1" "$subject" >&2
@@ -30,12 +35,19 @@ case "$subject" in
   *.) fail 'end the subject without a period' ;;
   *'[skip ci]'* | *'[ci skip]'*) fail 'put [skip ci] in the body, not the subject' ;;
 esac
-if grep -iq '^co-authored-by:' "$1"; then fail 'drop the Co-authored-by trailer'; fi
+if message | grep -iq '^co-authored-by:'; then fail 'drop the Co-authored-by trailer'; fi
+if message | grep -Eiq '^claude-session:|claude\.ai/code|generated (with|by) \[?claude'; then
+  fail 'drop the lines a tool added'
+fi
+# CI passes each commit's author in GIT_AUTHOR_NAME and GIT_AUTHOR_EMAIL.
+case "$(git var GIT_AUTHOR_IDENT 2>/dev/null || true)" in
+  *'<noreply@anthropic.com>'*) fail "commit under your own name, not a tool's: set user.name and user.email" ;;
+esac
 
 # A breaking change says how to migrate in its body. CI checks a PR title with SUBJECT_ONLY set,
 # since a title has no body.
 # Only a `!` before the first colon marks one: `docs: explain the !: marker` is not breaking.
 if echo "$subject" | grep -Eq '^[^:]+!: ' && [ -z "${SUBJECT_ONLY:-}" ] &&
-  ! grep -v '^#' "$1" | awk 'seen && NF { found = 1 } NF { seen = 1 } END { exit !found }'; then
+  [ "$(message | wc -l)" -lt 2 ]; then
   fail 'a breaking change says how to migrate in the body'
 fi

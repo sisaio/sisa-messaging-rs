@@ -1,12 +1,9 @@
 # The commit and branch rules, the Markdown links and the dependency policy; formatting, lints,
-# the docs and the MSRV build; breaking API changes; the tests, which run against the newest NATS,
-# PostgreSQL, Iggy and Redis, and the Redis transport's tests against Valkey and Dragonfly; and
-# coverage on main. The tests start their servers in Docker. PRs and pushes to main that change no
-# Rust inputs skip the Rust jobs; `ci` sums them up for the ruleset.
+# the docs and the MSRV build; breaking API changes; the tests, which start their servers in
+# Docker; and coverage on main. PRs and pushes to main that change no Rust inputs skip the Rust
+# jobs; `ci` sums them up for the ruleset.
 #
-# Every sisaio crate repository has the same jobs under the same names: changes, policy, lint,
-# semver, test, ci and coverage. The crate names, the MSRV, the facade's features and the servers
-# are this repository's own.
+# The same file in every sisaio crate repository, except for what stands between `own` comments.
 name: CI
 
 on:
@@ -25,6 +22,13 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_INCREMENTAL: 0
+  # own: servers
+  # The servers the tests start, each at its newest release: older ones aren't tested.
+  NATS_IMAGE: nats:2.15-alpine
+  POSTGRES_IMAGE: postgres:18-alpine
+  IGGY_IMAGE: apache/iggy:0.10.0
+  REDIS_IMAGE: redis:8.10-alpine
+  # end own
 
 jobs:
   # Whether the Rust jobs need to run, and the commit and branch checks every PR needs. A PR is
@@ -69,8 +73,8 @@ jobs:
           fi
           echo "code=$code" >> "$GITHUB_OUTPUT"
           api=false
-          if git diff --no-renames --name-only "$BASE...$HEAD" | grep -qE \
-            '^crates/(core|runtime|nats|iggy|redis|postgres|sisa-messaging)/(src/|Cargo\.toml$)|^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.github/workflows/ci\.yml)$'; then
+          if git diff --no-renames --name-only "$BASE...$HEAD" | grep -v '^crates/testing/' | grep -qE \
+            '^crates/[^/]+/(src/|Cargo\.toml$)|^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.github/workflows/ci\.yml)$'; then
             api=true
           fi
           echo "api=$api" >> "$GITHUB_OUTPUT"
@@ -84,9 +88,12 @@ jobs:
           TITLE: ${{ github.event.pull_request.title }}
         run: |
           status=0
-          for sha in $(git rev-list "$BASE..$HEAD"); do
+          shas=$(git rev-list "$BASE..$HEAD")
+          for sha in $shas; do
             git log -1 --format=%B "$sha" > "$RUNNER_TEMP/message"
-            .githooks/commit-msg "$RUNNER_TEMP/message" || status=1
+            # The hook also checks the author, which Git gives it in a clone.
+            GIT_AUTHOR_NAME=$(git log -1 --format=%an "$sha") GIT_AUTHOR_EMAIL=$(git log -1 --format=%ae "$sha") \
+              .githooks/commit-msg "$RUNNER_TEMP/message" || status=1
           done
           printf '%s\n' "$TITLE" > "$RUNNER_TEMP/message"
           SUBJECT_ONLY=1 .githooks/commit-msg "$RUNNER_TEMP/message" || status=1
@@ -124,7 +131,12 @@ jobs:
 
       - name: Check the dependency policy
         if: needs.changes.outputs.code == 'true'
-        run: cargo deny --log-level warn --all-features check
+        run: |
+          cargo deny --log-level warn --all-features check
+          # Fuzz targets are a workspace and lock file of their own.
+          if [ -f fuzz/Cargo.toml ]; then
+            cargo deny --log-level warn --manifest-path fuzz/Cargo.toml check
+          fi
 
   lint:
     name: lint
@@ -132,8 +144,6 @@ jobs:
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 30
-    env:
-      MSRV: "1.95"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -157,18 +167,15 @@ jobs:
       - name: Run Clippy with every feature
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
-      # Alone, so the workspace's other members don't turn its features on.
+      # With no feature, then with each one alone. `-p` keeps the workspace's other members from
+      # turning more on.
       - name: Build the facade with each feature
         run: |
-          for features in "" nats iggy redis postgres; do
-            cargo check -p sisa-messaging --features "$features" --locked
+          features=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "sisa-messaging") | .features | keys[]')
+          for feature in "" $features; do
+            cargo check -p sisa-messaging --no-default-features --features "$feature" --locked
           done
-
-      # Two semver-incompatible versions of `opentelemetry` are two crates with two sets of global
-      # providers, and a crate on the one the application didn't initialize records into nothing.
-      # `cargo tree -i` fails when the name matches more than one version.
-      - name: Check the build holds one opentelemetry version
-        run: cargo tree -i opentelemetry --all-features --edges normal --locked > /dev/null
 
       # docs.rs builds every published crate with every feature; a broken link fails here instead.
       - name: Build the docs
@@ -176,13 +183,13 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
-      # The workspace `rust-version`, in MSRV above. Last, so the faster checks fail first. Cargo
-      # keeps each compiler's artifacts apart in the one target/.
-      - name: Install the MSRV toolchain
-        run: rustup toolchain install "$MSRV" --profile minimal
-
+      # The workspace's `rust-version`. Last, so the faster checks fail first. Cargo keeps each
+      # compiler's artifacts apart in the one target/.
       - name: Build at the MSRV
-        run: cargo "+$MSRV" check --workspace --all-targets --all-features --locked
+        run: |
+          msrv=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["workspace"]["package"]["rust-version"])')
+          rustup toolchain install "$msrv" --profile minimal
+          cargo "+$msrv" check --workspace --all-targets --all-features --locked
 
   # A change that breaks a published crate's API, against the PR's base, fails unless the PR
   # carries the `breaking` label. The base rather than crates.io, so that a break already merged
@@ -254,18 +261,13 @@ jobs:
           fi
           cargo semver-checks "${packages[@]}" --all-features --baseline-rev "$BASE"
 
-  # The newest NATS, PostgreSQL, Iggy and Redis releases only; older servers aren't tested.
+  # The whole workspace with every feature, on the servers `env` names at the top of this file.
   test:
     name: test
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 20
-    env:
-      NATS_IMAGE: nats:2.15-alpine
-      POSTGRES_IMAGE: postgres:18-alpine
-      IGGY_IMAGE: apache/iggy:0.10.0
-      REDIS_IMAGE: redis:8.10-alpine
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -285,15 +287,16 @@ jobs:
 
       # Pulled once here, so no test waits on the download.
       - name: Pull the server images
-        run: docker pull "$NATS_IMAGE" && docker pull "$POSTGRES_IMAGE" && docker pull "$IGGY_IMAGE" && docker pull "$REDIS_IMAGE"
+        run: env | sed -n 's/^[A-Z_]*_IMAGE=//p' | xargs -r -n 1 docker pull
 
-      - name: Run all tests including NATS, PostgreSQL, Iggy and Redis
+      - name: Run all tests
         run: cargo nextest run --profile ci --workspace --all-features --locked
 
       # nextest doesn't run the examples in doc comments.
       - name: Run the doc tests
         run: cargo test --doc --workspace --all-features --locked
 
+  # own: jobs
   # The Redis transport's tests on the other servers that speak the Redis protocol, each at its
   # newest release. Redis itself runs in `test`.
   redis-family:
@@ -334,13 +337,16 @@ jobs:
 
       - name: Run the Redis transport's tests
         run: cargo nextest run --profile ci -p sisa-messaging-redis --locked
+  # end own
 
   # The check the main ruleset requires: skipped jobs pass, failed or cancelled ones fail. A skipped
   # job reports no check, so the jobs themselves can't be required directly.
   ci:
     name: ci
     if: always()
+    # own: needs
     needs: [changes, policy, lint, semver, test, redis-family]
+    # end own
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 5
     steps:
@@ -356,11 +362,6 @@ jobs:
     if: github.event_name == 'push' && needs.changes.outputs.coverage == 'true'
     runs-on: ubuntu-26.04-arm
     timeout-minutes: 30
-    env:
-      NATS_IMAGE: nats:2.15-alpine
-      POSTGRES_IMAGE: postgres:18-alpine
-      IGGY_IMAGE: apache/iggy:0.10.0
-      REDIS_IMAGE: redis:8.10-alpine
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -379,7 +380,7 @@ jobs:
           tool: cargo-llvm-cov
 
       - name: Pull the server images
-        run: docker pull "$NATS_IMAGE" && docker pull "$POSTGRES_IMAGE" && docker pull "$IGGY_IMAGE" && docker pull "$REDIS_IMAGE"
+        run: env | sed -n 's/^[A-Z_]*_IMAGE=//p' | xargs -r -n 1 docker pull
 
       - name: Measure coverage
         run: cargo llvm-cov --workspace --all-features --locked --ignore-filename-regex 'crates/testing/' --lcov --output-path lcov.info

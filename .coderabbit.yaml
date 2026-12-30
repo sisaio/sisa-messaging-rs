@@ -1,5 +1,7 @@
 # CodeRabbit's review settings. Keys left out keep their defaults:
 # https://docs.coderabbit.ai/reference/configuration
+#
+# The same file in every sisaio crate repository, except for what stands between `own` comments.
 language: en-US
 
 reviews:
@@ -27,6 +29,7 @@ reviews:
       instructions: The PR title's type is refactor, test, build, ci or chore, and it isn't a dependency update.
     - label: "area:core"
       instructions: The PR changes crates/core.
+    # own: areas
     - label: "area:runtime"
       instructions: The PR changes crates/runtime.
     - label: "area:nats"
@@ -41,16 +44,13 @@ reviews:
       instructions: The PR changes crates/testing.
     - label: "area:facade"
       instructions: The PR changes crates/sisa-messaging, the facade crate.
+    # end own
     - label: "area:ci"
       instructions: The PR changes .github/workflows, .github/scripts or .githooks.
     - label: breaking
       instructions: >-
-        The PR breaks what CONTRIBUTING.md's "Public API and breaking changes" lists: it removes or
-        changes a public item that isn't `#[doc(hidden)]`, a settings field name or default, a
-        metric or span name or attribute, the wire format (headers and data), the subject, stream
-        and consumer names, or the outbox and inbox tables, or moves to an async-nats or sqlx
-        release that breaks its API. A new item, setting or error variant isn't breaking. A commit
-        subject with `!` always is.
+        The PR breaks what CONTRIBUTING.md's "Public API and breaking changes" lists. A new item,
+        setting or error variant isn't breaking. A commit subject with `!` always is.
 
   # Approve a PR once its findings are resolved, so Scorecard's Code-Review check sees the review.
   # The author can't approve their own PR with `@coderabbitai approve`.
@@ -66,19 +66,17 @@ reviews:
   path_instructions:
     - path: "crates/**/*.rs"
       instructions: >-
-        Check the rules in docs/architecture.md and the crate's spec in docs/specs: a message is acknowledged only after its
-        handler's work is committed; an outbox row is written in the caller's transaction, never
-        in one of its own; only the clock module reads the wall clock; no new dependency in a
-        library crate. Look for a lock held across `.await`, a transaction held across a
-        transport call, a delivery acknowledged on an error path, an error dropped without a log,
-        and SQL that qualifies a table with a schema instead of leaving it to the connection's
-        `search_path`. Don't ask for doc comments on private items.
+        Check the rules in docs/architecture.md, the hard rules in AGENTS.md and the crate's spec
+        in docs/specs. No new dependency in a library crate. Look for a lock held across `.await`,
+        duration arithmetic that can overflow, an error dropped without a log, and a password, a
+        token or user data that reaches a log, an error or `Debug`. Don't ask for doc comments on
+        private items.
     - path: "docs/**/*.md"
       instructions: >-
-        Diagrams are Mermaid, and tables beat long lists. Every relative link and `#anchor` must
-        resolve. A change to the headers, the body or the outbox and inbox tables must update
-        docs/formats.md. A change to what a crate does must update its spec in docs/specs. An
-        accepted ADR in docs/adr is never rewritten: a new one supersedes it.
+        Diagrams are Mermaid, a folder tree is text, and tables beat long lists. Every relative
+        link and `#anchor` must resolve. A change to a data format, a setting or a metric must
+        update the page that lists it, and a change to what a crate does its spec in docs/specs.
+        An accepted ADR in docs/adr is never rewritten: a new one supersedes it.
     - path: ".github/workflows/*.yml"
       instructions: >-
         Every action is pinned to a full commit SHA with its version in a comment. Workflow names
@@ -95,8 +93,8 @@ reviews:
         Conventional Commits as CONTRIBUTING.md says: `type(scope): summary`, at most 72
         characters, no period at the end, the summary in the imperative and starting lowercase.
         The type is one of feat, fix, perf, refactor, docs, test, build, ci, chore, revert or
-        security. The scope is optional: core, runtime, nats, iggy, redis, postgres, testing,
-        facade, deps, docs or release. A breaking change adds `!` after the type or scope.
+        security. The scope is optional, and one that SCOPES in .githooks/commit-msg lists. A
+        breaking change adds `!` after the type or scope.
 
   # Commits on a PR come from its author only, so CodeRabbit doesn't write docstrings or tests.
   finishing_touches:

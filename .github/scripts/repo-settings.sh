@@ -74,7 +74,8 @@ while read -r milestone; do
     -f state="$(jq -r '.state // "open"' <<< "$milestone")")
   if [ -n "$due" ]; then args+=(-f due_on="${due}T00:00:00Z"); fi
 
-  number=$(awk -F'\t' -v title="$title" '$2 == title { print $1 }' <<< "$existing")
+  # Compared as text: as numbers, 0.1 and 0.10 are the same.
+  number=$(awk -F'\t' -v title="$title" '$2 "" == title { print $1 }' <<< "$existing")
   if [ -n "$number" ]; then
     # A due date taken out of the file is cleared on GitHub too: null, sent as JSON.
     if [ -z "$due" ]; then args+=(-F due_on=null); fi

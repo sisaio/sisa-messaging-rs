@@ -1,5 +1,5 @@
 name: Feature request
-description: Something the library should do but doesn't.
+description: A new capability, or a change to how something works.
 type: Feature
 labels: ["type:feature"]
 body:
@@ -7,8 +7,9 @@ body:
     attributes:
       value: |
         Check the [roadmap](https://github.com/sisaio/sisa-messaging-rs/blob/main/ROADMAP.md) and the
-        [decisions](https://github.com/sisaio/sisa-messaging-rs/blob/main/docs/adr/README.md) first; some ideas are planned and some were settled
-        on purpose.
+        [decisions](https://github.com/sisaio/sisa-messaging-rs/blob/main/docs/adr/README.md) first: some
+        ideas are planned, and some were settled on purpose.
+  # own: area
   - type: dropdown
     id: crate
     attributes:
@@ -26,6 +27,7 @@ body:
         - Not sure
     validations:
       required: true
+  # end own
   - type: textarea
     id: problem
     attributes:
@@ -37,7 +39,7 @@ body:
     id: proposal
     attributes:
       label: What you'd like
-      description: How it could work, ideally with the code you'd want to write.
+      description: How it could work, ideally with the code you'd want to write or the page you'd want to see.
     validations:
       required: true
   - type: textarea
