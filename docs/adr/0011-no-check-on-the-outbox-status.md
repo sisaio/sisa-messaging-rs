@@ -1,6 +1,6 @@
 # ADR-0011: The outbox status has no check constraint
 
-- Status: **Proposed**
+- Status: **Accepted**
 - Date: 2026-12-23
 - Deciders: Sang Au
 

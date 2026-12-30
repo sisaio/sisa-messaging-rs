@@ -1,6 +1,6 @@
 # ADR-0009: Trace context goes through sisa-telemetry-core, and a handling links to its publish
 
-- Status: **Proposed**
+- Status: **Accepted**
 - Date: 2026-11-21
 - Deciders: Sang Au
 
